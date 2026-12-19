@@ -52,8 +52,8 @@
 <td><img src="docs/screenshots/preview-hls-light.png" alt="HLS 预览"><br><sub><b>HLS 预览</b>：本地代理 + hls.js，支持加密流与自定义请求头</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/preview-image-dark.png" alt="图片预览"><br><sub><b>媒体预览</b>：图片 / 视频 / 音频 / 文本 / 代码 / PDF</sub></td>
-<td><img src="docs/screenshots/settings-light.png" alt="设置"><br><sub><b>设置</b>：单列卡片布局，下载 / 解析 / 内核 / 备份 / 外观</sub></td>
+<td><img src="docs/screenshots/preview-image-dark.jpg" alt="图片预览"><br><sub><b>媒体预览</b>：图片 / 视频 / 音频 / 文本 / 代码 / PDF</sub></td>
+<td><img src="docs/screenshots/settings-light.png" alt="设置"><br><sub><b>设置</b>：下载、解析、解析内核、备份、外观等分区设置</sub></td>
 </tr>
 </table>
 
