@@ -1,0 +1,33 @@
+# 依赖与构建产物
+node_modules/
+out/
+dist/
+release/
+release2/
+release3/
+release/archive/
+resources/bin/*.exe
+*.blockmap
+builder-debug.yml
+
+# 临时与调试产物
+.tmp/
+*.log
+.smoke/
+.preview-dist/
+downloads/
+.workbuddy/
+tests/.out/
+
+# 数字签名证书 / 私钥（绝不入库）
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+certificates/
+secrets/
+.env
+.env.*
+update-cache.json

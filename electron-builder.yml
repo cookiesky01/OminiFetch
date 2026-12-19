@@ -1,0 +1,52 @@
+appId: com.omnifetch.desktop
+productName: OmniFetch
+copyright: Copyright © 2026 cookiesky (https://cookiesky.cn)
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - "!**/*.map"
+extraResources:
+  - from: resources/bin
+    to: bin
+  - from: LICENSE
+    to: LICENSE
+  - from: resources/icon.png
+    to: icon.png
+asar: true
+# 原生模块（BT/WebRTC）不重建、直接解包使用预编译二进制
+npmRebuild: false
+asarUnpack:
+  - node_modules/node-datachannel/**
+  - node_modules/utp-native/**
+  - node_modules/bufferutil/**
+  - node_modules/utf-8-validate/**
+electronLanguages:
+  - zh-CN
+  - en-US
+compression: maximum
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: OmniFetch-${version}-Setup.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: OmniFetch
+  menuCategory: false
+  installerLanguages:
+    - zh_CN
+  language: "2052"
+  include: build/installer.nsh
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  uninstallDisplayName: OmniFetch 多元下载器

@@ -1,0 +1,49 @@
+/* OmniFetch 品牌色：与客户端 / 官网一致的蓝色 + 青色 */
+:root {
+  --md-primary-fg-color: #2563eb;
+  --md-primary-fg-color--light: #3b82f6;
+  --md-primary-fg-color--dark: #1d4ed8;
+  --md-accent-fg-color: #0ea5e9;
+  --md-accent-fg-color--transparent: rgba(14, 165, 233, 0.12);
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #2563eb;
+  --md-primary-fg-color--light: #3b82f6;
+  --md-primary-fg-color--dark: #1d4ed8;
+  --md-accent-fg-color: #22d3ee;
+  --md-accent-fg-color--transparent: rgba(34, 211, 238, 0.16);
+}
+
+.md-typeset img {
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.22);
+}
+
+.md-typeset table:not([class]) {
+  font-size: 0.76rem;
+}
+
+.md-typeset h1 {
+  font-weight: 700;
+}
+
+/* 首页卡片网格 */
+.omni-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.8rem;
+  margin: 1rem 0 1.4rem;
+}
+
+.omni-card {
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  border-radius: 10px;
+  padding: 0.85rem 0.95rem;
+  background: rgba(128, 128, 128, 0.05);
+}
+
+.omni-card strong {
+  display: block;
+  margin-bottom: 0.25rem;
+}

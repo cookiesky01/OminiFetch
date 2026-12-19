@@ -1,0 +1,92 @@
+site_name: OmniFetch 文档
+site_url: https://ominifetch.readthedocs.io/
+site_description: OmniFetch 多元下载器的官方文档：安装、使用、架构、发布与更新日志。
+repo_url: https://github.com/cookiesky01/OminiFetch
+repo_name: cookiesky01/OminiFetch
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: site
+copyright: 2026 cookiesky · GPL-3.0-only
+
+theme:
+  name: material
+  language: zh
+  logo: assets/logo.png
+  favicon: assets/logo.png
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: 切换到深色模式
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: 切换到浅色模式
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - search.highlight
+    - search.suggest
+    - toc.follow
+
+# docs/ 同时是 GitHub Pages 静态站点的目录，以下文件不参与 MkDocs 生成/复制
+exclude_docs: |
+  index.html
+  update.json
+  CNAME
+  .nojekyll
+  requirements.txt
+
+extra_css:
+  - stylesheets/extra.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+validation:
+  omitted_files: ignore
+  not_found: warn
+  absolute_links: ignore
+  unrecognized_links: ignore
+  anchors: ignore
+
+nav:
+  - 首页: index.md
+  - 用户指南: USER-GUIDE.md
+  - 功能清单: FEATURES.md
+  - 架构设计: ARCHITECTURE.md
+  - 技能开发: PLUGINS.md
+  - 更新与发布: RELEASING.md
+  - 代码签名: SIGNING.md
+  - 第三方许可: THIRD-PARTY.md
+  - 更新日志: CHANGELOG.md
+  - 已知问题: KNOWN-ISSUES.md
+  - 路线图: ROADMAP.md

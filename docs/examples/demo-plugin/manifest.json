@@ -1,0 +1,9 @@
+{
+  "id": "demo",
+  "name": "示例插件",
+  "version": "1.0.0",
+  "description": "把 example.com 变成示例视频卡片",
+  "author": "cookiesky",
+  "match": "example\\.com",
+  "entry": "index.js"
+}

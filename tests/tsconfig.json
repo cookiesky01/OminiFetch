@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022"],
+    "strict": true,
+    "outDir": ".out",
+    "rootDir": "../src",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": [
+    "../src/main/util/proxyRules.ts",
+    "../src/main/util/pacer.ts",
+    "../src/main/util/classify.ts",
+    "../src/main/util/retry.ts",
+    "../src/main/util/loginRules.ts",
+    "../src/main/util/loginProbe.ts",
+    "../src/main/util/siteAdaptive.ts",
+    "../src/main/util/urls.ts",
+    "../src/main/util/douyuSign.ts",
+    "../src/main/util/nodeProxy.ts",
+    "../src/main/util/updateCheck.ts",
+    "../src/main/baidu.ts",
+    "../src/shared/netdisk.ts",
+    "../src/shared/urls.ts",
+    "../src/main/netdisk/types.ts",
+    "../src/main/netdisk/http.ts",
+    "../src/main/netdisk/detect.ts",
+    "../src/main/netdisk/mega.ts",
+    "../src/main/netdisk/baidu.ts",
+    "../src/main/netdisk/quark.ts",
+    "../src/main/netdisk/pan123.ts",
+    "../src/main/media/m3u8.ts",
+    "../src/main/subtitle.ts"
+  ]
+}
