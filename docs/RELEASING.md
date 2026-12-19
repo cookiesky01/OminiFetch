@@ -12,7 +12,26 @@
 
 ## 二、一次完整发布
 
-### 1. 构建安装包
+### 0. 自动发布（推荐，GitHub Actions）
+
+仓库内置 `.github/workflows/release.yml`。确认 `package.json` 与 `docs/CHANGELOG.md`、`update.json` 的版本/说明已更新后，只需推送版本 tag：
+
+```powershell
+git tag v1.7.2
+git push origin v1.7.2
+```
+
+工作流在 `windows-latest` 上依次执行：
+
+1. 按固定版本与 SHA-256 下载 `ffmpeg.exe`、`yt-dlp.exe`（仓库不提交这两个二进制，来源见 `release.yml` 的「准备内置引擎」步骤）；
+2. `npm ci` → `npm run typecheck` → `npm test` → `npm run dist`；
+3. 校验 tag 与 `package.json` 版本一致，用 CI 实际构建出的安装包计算 SHA-256，写入 `update.json` 与 `docs/update.json`，自动提交并推送到 `main`（提交者为 `github-actions[bot]`）；
+4. 用 GitHub Actions 自动签发的 `GITHUB_TOKEN`（无需配置 PAT）创建/更新 Release，上传 `Setup.exe`、`.blockmap`、`latest.yml`；同一 tag 重跑会覆盖上传，不会重复创建 Release；
+5. 同时把发布产物上传为 Actions artifact。
+
+前置设置：仓库 Settings → Actions → General → Workflow permissions 选择 **Read and write permissions**。工作流内已声明 `permissions: contents: write`，任何 token 都不写进仓库；`workflow_dispatch` 只构建并上传 artifact，只有从 tag 触发才会发布 Release。注意：CI 重新构建的安装包哈希通常与本地构建不同，启用自动发布后不要手工把本地 `sha256` 写回 `update.json`，工作流会自动同步。
+
+### 1. 手动构建安装包（备用）
 
 ```powershell
 # 在项目根目录
