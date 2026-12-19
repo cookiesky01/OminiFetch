@@ -40,7 +40,7 @@ npx electron-vite build
 
 $env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
 $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
-npx electron-builder --win nsis --x64
+npx electron-builder --win nsis --x64 --publish never
 ```
 
 产物：`release/OmniFetch-<version>-Setup.exe`。
