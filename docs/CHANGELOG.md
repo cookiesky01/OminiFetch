@@ -342,7 +342,7 @@
 ## 下载
 
 - Windows 10/11 x64：`OmniFetch-1.4.0-Setup.exe`
-- 官网：<https://omnifetch.cookiesky.cn/>
+- 在线文档：<https://ominifetch.readthedocs.io/>
 - 发布步骤见 [RELEASING.md](RELEASING.md)
 
 # v1.3.9 (2026-10-31)

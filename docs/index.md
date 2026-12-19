@@ -4,7 +4,7 @@
 
 当前正式版：**1.7.1** · 技术栈：Electron + React + TypeScript · 协议：GPL-3.0-only
 
-[项目主页](https://omnifetch.cookiesky.cn/) · [GitHub 仓库](https://github.com/cookiesky01/OminiFetch) · [下载 Release](https://github.com/cookiesky01/OminiFetch/releases) · [问题反馈](https://github.com/cookiesky01/OminiFetch/issues)
+[GitHub 仓库](https://github.com/cookiesky01/OminiFetch) · [下载 Release](https://github.com/cookiesky01/OminiFetch/releases) · [问题反馈](https://github.com/cookiesky01/OminiFetch/issues) · [更新日志](CHANGELOG.md)
 
 ![解析下载界面](screenshots/analyze-light.png)
 
