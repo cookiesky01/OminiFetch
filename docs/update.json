@@ -1,17 +1,15 @@
 {
-  "version": "1.7.1",
-  "releaseDate": "2026-12-20",
-  "notes": "检查更新改为以 GitHub Releases 为准并校验 SHA-256；修复取消/暂停后处理、BT 取消等待与直播导入问题；任务列表更新不再整页重渲染，优化更新检查与失败提示",
-  "url": "https://pan.baidu.com/s/1kwmaVx1uF_gL2PbgaaHgLw?pwd=2026",
-  "extractCode": "2026",
-  "installer": "OmniFetch-1.7.1-Setup.exe",
-  "sha256": "d553587403a57d4bfef5f752a982fb9047e9830dafe8212b5b7cf3983e38a47f",
+  "version": "1.7.2",
+  "releaseDate": "2026-12-27",
+  "notes": "新增全格式多元转换与「分离音频」（视频可转 WAV/MP3/GIF/图片，图片可转 MP4，音轨兼容时无损提取）；新增局域网预览开关；修复预览重定向内网跳转绕过、内核更新误报下载失败、需登录失败自动弹登录窗、Windows 通知点击唤起主界面等问题",
+  "url": "",
+  "extractCode": "",
+  "installer": "OmniFetch-1.7.2-Setup.exe",
+  "sha256": "",
   "force": false,
-  "mirror": "https://ghproxy.net/https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.1/OmniFetch-1.7.1-Setup.exe",
+  "mirror": "",
   "mirrors": [
-    "https://gh-proxy.com/https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.1/OmniFetch-1.7.1-Setup.exe",
-    "https://ghfast.top/https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.1/OmniFetch-1.7.1-Setup.exe",
-    "https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.1/OmniFetch-1.7.1-Setup.exe"
+    "https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.2/OmniFetch-1.7.2-Setup.exe"
   ],
   "author": "cookiesky",
   "homepage": "https://cookiesky.cn"

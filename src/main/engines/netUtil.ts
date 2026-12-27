@@ -106,8 +106,24 @@ export async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T
   return results
 }
 
-export function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms))
+/** 可被 AbortSignal 打断的等待：暂停/取消时立即返回，由调用方按 signal 退出 */
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve()
+      return
+    }
+    let timer: NodeJS.Timeout | undefined
+    const onAbort = (): void => {
+      if (timer) clearTimeout(timer)
+      resolve()
+    }
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 export function parseHexIv(value: string | undefined, seq: number): Buffer {

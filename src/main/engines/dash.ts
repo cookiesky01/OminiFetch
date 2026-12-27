@@ -19,7 +19,7 @@ export async function downloadDash(input: EngineInput): Promise<EngineOutput> {
   fs.mkdirSync(dir, { recursive: true })
   input.runtime.progress(0, 0, '读取清单')
 
-  const res = await getText(input.url, { headers, timeoutMs: 30000 })
+  const res = await getText(input.url, { headers, timeoutMs: 30000, signal })
   if (res.status >= 400) throw new Error('MPD 请求失败 HTTP ' + res.status)
   const manifest = parseMpd(res.text, input.url)
   for (const w of manifest.warnings) input.runtime.note?.(w)
@@ -141,11 +141,13 @@ async function fetchWithRetry(url: string, headers: Record<string, string>, sign
       lastErr = err as Error
       // 限流（429/503）按 Retry-After / 指数退避重试；普通错误只在 3 次内快速重试
       if (isRateLimitError(err) && attempt < 6) {
-        await sleep(rateLimitDelay((err as HttpStatusError).retryAfterMs ?? 0, attempt))
+        await sleep(rateLimitDelay((err as HttpStatusError).retryAfterMs ?? 0, attempt), signal)
+        if (signal.aborted) throw Object.assign(new Error('ABORTED'), { name: 'AbortError' })
         continue
       }
       if (attempt >= 3) break
-      await sleep(300 * attempt)
+      await sleep(300 * attempt, signal)
+      if (signal.aborted) throw Object.assign(new Error('ABORTED'), { name: 'AbortError' })
     }
   }
   throw lastErr ?? new Error('分片下载失败')

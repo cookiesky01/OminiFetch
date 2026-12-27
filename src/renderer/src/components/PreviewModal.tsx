@@ -81,6 +81,9 @@ export function PreviewModal({ info, onClose, onDownload }: Props) {
 
   const modalRef = useRef<HTMLDivElement>(null)
   const closeBtnRef = useRef<HTMLButtonElement>(null)
+  // 父组件每次重渲染都会传新的 onClose；放进 ref 避免 effect 重跑把焦点抢回关闭按钮
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
@@ -90,7 +93,7 @@ export function PreviewModal({ info, onClose, onDownload }: Props) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
-        onClose()
+        onCloseRef.current()
         return
       }
       if (event.key !== 'Tab' || !modal) return
@@ -113,7 +116,7 @@ export function PreviewModal({ info, onClose, onDownload }: Props) {
       window.removeEventListener('keydown', onKey)
       if (previous && document.contains(previous)) previous.focus()
     }
-  }, [onClose])
+  }, [])
 
   const highlighted = useMemo(() => {
     if (info.type !== 'text' || !info.text) return ''

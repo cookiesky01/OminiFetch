@@ -314,7 +314,37 @@ export async function sniffPage(
   }
 }
 
+let loginWin: BrowserWindow | null = null
+let loginWaiters: Array<() => void> = []
+
 export function openLoginWindow(url: string): Promise<void> {
+  // 登录窗口单例：批量任务失败或重复点击时复用已有窗口，避免叠出多个内置登录窗。
+  // 同一站点只聚焦已有窗口（不重新加载，避免打断正在登录）；切到其它站点才在原窗口导航。
+  if (loginWin && !loginWin.isDestroyed()) {
+    const currentHost = (() => {
+      try {
+        return new URL(loginWin!.webContents.getURL()).hostname
+      } catch {
+        return ''
+      }
+    })()
+    const targetHost = (() => {
+      try {
+        return new URL(url).hostname
+      } catch {
+        return ''
+      }
+    })()
+    try {
+      if (loginWin.isMinimized()) loginWin.restore()
+      loginWin.show()
+      loginWin.focus()
+      if (targetHost && currentHost !== targetHost) void loginWin.loadURL(url).catch(() => undefined)
+    } catch {
+      /* ignore */
+    }
+    return new Promise((resolve) => loginWaiters.push(resolve))
+  }
   const UA =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'
   return new Promise((resolve) => {
@@ -364,8 +394,15 @@ export function openLoginWindow(url: string): Promise<void> {
         '</script></body></html>'
       void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
     })
+    loginWin = win
+    loginWaiters = [resolve]
     win.loadURL(url).catch(() => undefined)
-    win.on('closed', () => resolve())
+    win.on('closed', () => {
+      if (loginWin === win) loginWin = null
+      const waiters = loginWaiters
+      loginWaiters = []
+      for (const done of waiters) done()
+    })
   })
 }
 

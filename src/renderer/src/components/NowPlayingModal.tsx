@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MediaSessionInfo } from '../../../shared/types'
 import { api } from '../api'
 import { Icon } from '../icons'
@@ -11,9 +11,22 @@ interface Props {
 
 export function NowPlayingModal({ onClose, onToast, onImport }: Props) {
   const [sessions, setSessions] = useState<MediaSessionInfo[] | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     void api.nowPlaying().then((list) => setSessions(list)).catch(() => setSessions([]))
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   return (

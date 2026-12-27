@@ -58,7 +58,7 @@ export interface ResourceItem {
   downloadable: boolean
   note?: string
   thumbnail?: string
-  /** 用户选择的输出格式（mp4/mkv/mp3/m4a/flac/wav），未设置表示原始格式 */
+  /** 用户选择的输出格式（见 convertFormats，视频选音频格式即分离音轨），未设置表示原始格式 */
   format?: string
   /** 去水印区域（相对比例 0-1） */
   watermark?: { x: number; y: number; w: number; h: number }
@@ -164,6 +164,18 @@ export interface DownloadTask {
   liveRoomId?: string
 }
 
+/** 下载失败且判断需要重新登录时，主进程推送给渲染层以便直接弹出登录窗口 */
+export interface TaskLoginRequired {
+  taskId: string
+  title: string
+  label: string
+  reason: string
+  /** 123 云盘等使用应用内扫码登录 */
+  provider?: 'pan123'
+  /** 内置浏览器登录地址 */
+  loginUrl?: string
+}
+
 export interface Settings {
   downloadDir: string
   maxConcurrent: number
@@ -176,6 +188,8 @@ export interface Settings {
   /** 关闭窗口时隐藏到系统托盘，不退出程序 */
   closeToTray: boolean
   proxy: string
+  /** 允许预览本机/局域网地址（NAS、内网服务器）；默认关闭，开启后预览代理可访问内网 */
+  allowPrivatePreview: boolean
   /** 解析结果中文件类型的显示优先级（从高到低） */
   kindPriority: Kind[]
   /** 监听剪贴板中的链接（高级选项） */

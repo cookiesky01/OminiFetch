@@ -4,8 +4,34 @@ import path from 'node:path'
 import { PARTITION } from '../util/constants'
 import { tempRoot } from '../paths'
 
+/** 每次导出都会生成一个新临时文件（yt-dlp 进程退出前不能删），定期清理 1 小时前的旧文件 */
+let lastSweep = 0
+const SWEEP_INTERVAL = 10 * 60 * 1000
+const MAX_COOKIE_FILE_AGE = 60 * 60 * 1000
+
+function sweepOldCookieFiles(): void {
+  const now = Date.now()
+  if (now - lastSweep < SWEEP_INTERVAL) return
+  lastSweep = now
+  try {
+    const dir = tempRoot()
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^cookies-.*\.txt$/i.test(name)) continue
+      const file = path.join(dir, name)
+      try {
+        if (now - fs.statSync(file).mtimeMs > MAX_COOKIE_FILE_AGE) fs.rmSync(file, { force: true })
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 /** 从内置浏览器会话导出 Netscape 格式 cookie 文件，供 yt-dlp 使用 */
 export async function exportCookiesFor(url: string): Promise<string | null> {
+  sweepOldCookieFiles()
   try {
     const sess = session.fromPartition(PARTITION)
     const cookies = await sess.cookies.get({ url })

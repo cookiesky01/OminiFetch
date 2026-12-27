@@ -3,6 +3,11 @@ import { appIconPath } from './util/appIcon'
 
 let current: BrowserWindow | null = null
 
+/** 通知窗自身不算应用主窗口（窗口聚焦判断需排除，避免重复弹通知） */
+export function isClipboardToastWindow(win: BrowserWindow): boolean {
+  return !!current && current === win
+}
+
 export function closeClipboardToast(): void {
   try {
     if (current && !current.isDestroyed()) current.close()

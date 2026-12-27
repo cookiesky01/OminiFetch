@@ -53,14 +53,38 @@ function makeAbortError(): Error {
 }
 
 /** Node 原生 HTTP 请求（绕开 Chromium 网络层的拦截/追踪保护） */
-export function nodeRequestBuffer(
-  url: string,
-  options: { method?: string; headers?: Record<string, string>; timeoutMs?: number; maxBytes?: number } = {}
-): Promise<NodeResponse> {
+export interface NodeRequestOptions {
+  method?: string
+  headers?: Record<string, string>
+  timeoutMs?: number
+  maxBytes?: number
+  signal?: AbortSignal
+  /** 默认跟随重定向；error/manual 由调用方决定是否自行处理 */
+  redirect?: 'follow' | 'error' | 'manual'
+  /** 每次跟随重定向前调用（如 SSRF 校验），抛错即终止 */
+  validateRedirect?: (url: string) => Promise<void>
+}
+
+function resolveRedirectLocation(location: string | string[] | undefined, base: string): string | null {
+  const raw = Array.isArray(location) ? location[0] : location
+  if (!raw) return null
+  try {
+    return new URL(raw, base).href
+  } catch {
+    return null
+  }
+}
+
+export function nodeRequestBuffer(url: string, options: NodeRequestOptions = {}): Promise<NodeResponse> {
   const timeoutMs = options.timeoutMs ?? 30000
   const maxBytes = options.maxBytes ?? 16 * 1024 * 1024
+  const redirect = options.redirect ?? 'follow'
   return new Promise((resolve, reject) => {
     const visit = (target: string, redirects: number) => {
+      if (options.signal?.aborted) {
+        reject(makeAbortError())
+        return
+      }
       let parsed: URL
       try {
         parsed = new URL(target)
@@ -79,9 +103,24 @@ export function nodeRequestBuffer(
         withNodeProxy(parsed, { method: options.method ?? 'GET', headers, timeout: timeoutMs }),
         (res) => {
           const status = res.statusCode ?? 0
-          if ([301, 302, 303, 307, 308].includes(status) && res.headers.location && redirects > 0) {
+          const isRedirect = [301, 302, 303, 307, 308].includes(status) && !!res.headers.location
+          if (isRedirect && redirect === 'error') {
             res.resume()
-            visit(new URL(res.headers.location, target).href, redirects - 1)
+            reject(new Error('不允许重定向'))
+            return
+          }
+          if (isRedirect && redirect === 'follow' && redirects > 0) {
+            res.resume()
+            const next = resolveRedirectLocation(res.headers.location, target)
+            if (!next) {
+              reject(new Error('重定向地址无效'))
+              return
+            }
+            Promise.resolve()
+              .then(async () => {
+                if (options.validateRedirect) await options.validateRedirect(next)
+              })
+              .then(() => visit(next, redirects - 1), reject)
             return
           }
           const chunks: Buffer[] = []
@@ -100,6 +139,9 @@ export function nodeRequestBuffer(
           res.on('error', reject)
         }
       )
+      const onAbort = () => req.destroy(makeAbortError())
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+      req.on('close', () => options.signal?.removeEventListener('abort', onAbort))
       req.on('error', reject)
       req.on('timeout', () => req.destroy(new Error('请求超时')))
       req.end()
@@ -137,7 +179,12 @@ export async function nodeRangeStream(
         const status = res.statusCode ?? 0
         if ([301, 302, 303, 307, 308].includes(status) && res.headers.location && redirects > 0) {
           res.resume()
-          visit(new URL(res.headers.location, target).href, redirects - 1)
+          const next = resolveRedirectLocation(res.headers.location, target)
+          if (!next) {
+            reject(new Error('重定向地址无效'))
+            return
+          }
+          visit(next, redirects - 1)
           return
         }
         if (status !== 200 && status !== 206) {
@@ -176,9 +223,11 @@ export async function nodeRangeStream(
         res.on('end', () => resolve())
         res.on('error', reject)
       })
+      const onAbort = () => req.destroy(makeAbortError())
+      signal.addEventListener('abort', onAbort, { once: true })
+      req.on('close', () => signal.removeEventListener('abort', onAbort))
       req.on('error', reject)
       req.on('timeout', () => req.destroy(new Error('请求超时')))
-      signal.addEventListener('abort', () => req.destroy(makeAbortError()), { once: true })
       req.end()
     }
     visit(url, 5)
@@ -190,7 +239,10 @@ export async function nodeStreamTo(
   target: string,
   referer: string,
   rangeHeader: string | undefined,
-  response: http.ServerResponse
+  response: http.ServerResponse,
+  /** 跟随重定向前的校验钩子（SSRF 防护）；不传则只做协议与跳数限制 */
+  validateRedirect?: (url: string) => Promise<void>,
+  redirects = 5
 ): Promise<void> {
   const cookie = await cookieHeaderFor(target)
   const headers = defaultHeaders(referer ? { Referer: referer } : undefined)
@@ -205,8 +257,33 @@ export async function nodeStreamTo(
       reject(new Error('无效链接'))
       return
     }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      reject(new Error('不支持的协议: ' + parsed.protocol))
+      return
+    }
     const mod = parsed.protocol === 'https:' ? https : http
     const req = mod.request(parsed, withNodeProxy(parsed, { method: 'GET', headers, timeout: 60000 }), (res) => {
+      const status = res.statusCode ?? 0
+      if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+        res.resume()
+        // 跳数耗尽时禁止把 3xx 透传给浏览器，避免浏览器直接跟随未校验的 Location
+        if (redirects <= 0) {
+          reject(new Error('重定向次数过多'))
+          return
+        }
+        const next = resolveRedirectLocation(res.headers.location, target)
+        if (!next) {
+          reject(new Error('重定向地址无效'))
+          return
+        }
+        Promise.resolve()
+          .then(async () => {
+            if (validateRedirect) await validateRedirect(next)
+          })
+          .then(() => nodeStreamTo(next, referer, rangeHeader, response, validateRedirect, redirects - 1))
+          .then(resolve, reject)
+        return
+      }
       const passthrough = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control', 'last-modified', 'etag']
       const out: Record<string, string> = {}
       for (const key of passthrough) {

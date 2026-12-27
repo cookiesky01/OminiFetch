@@ -14,6 +14,7 @@ const DEFAULTS: Settings = {
   openFolderAfter: true,
   closeToTray: true,
   proxy: '',
+  allowPrivatePreview: false,
   kindPriority: ['video', 'audio', 'image', 'document', 'code', 'archive', 'netdisk', 'subtitle', 'other'],
   clipboardWatch: true,
   clipboardNotifyStyle: 'system',
@@ -110,7 +111,7 @@ export function getSettings(): Settings {
   if (merged.clipboardNotifyStyle !== 'system' && merged.clipboardNotifyStyle !== 'inapp') {
     merged.clipboardNotifyStyle = 'system'
   }
-  for (const key of ['notifyOnComplete', 'playSoundOnComplete', 'checkUpdateOnStart', 'coreAutoCheck', 'coreAutoDownload', 'bilibiliDanmaku', 'writeCover'] as const) {
+  for (const key of ['notifyOnComplete', 'playSoundOnComplete', 'checkUpdateOnStart', 'coreAutoCheck', 'coreAutoDownload', 'bilibiliDanmaku', 'writeCover', 'allowPrivatePreview'] as const) {
     if (typeof merged[key] !== 'boolean') merged[key] = DEFAULTS[key]
   }
   cache = merged
@@ -146,7 +147,13 @@ export function resetSettings(scope: SettingsScope): Settings {
       }
       break
     case 'parse':
-      next = { ...current, deepSniff: defaults.deepSniff, useYtdlp: defaults.useYtdlp, bilibiliDanmaku: defaults.bilibiliDanmaku }
+      next = {
+        ...current,
+        deepSniff: defaults.deepSniff,
+        useYtdlp: defaults.useYtdlp,
+        bilibiliDanmaku: defaults.bilibiliDanmaku,
+        allowPrivatePreview: defaults.allowPrivatePreview
+      }
       break
     case 'appearance':
       next = { ...current, theme: defaults.theme, closeToTray: defaults.closeToTray }
@@ -192,6 +199,35 @@ export function saveSettings(patch: Partial<Settings>): Settings {
   next.parseShortcut = normalizeShortcut(next.parseShortcut, 'Ctrl+Alt+D', true)
   next.nickname = typeof next.nickname === 'string' ? next.nickname.slice(0, 40) : ''
   next.avatar = typeof next.avatar === 'string' && next.avatar.startsWith('data:image/') && next.avatar.length < 2_000_000 ? next.avatar : ''
+  // 备份导入的字段可能类型不对：数组/开关必须归一化，否则剪贴板监听等读取 .length 会抛错
+  next.clipboardTypes = Array.isArray(next.clipboardTypes)
+    ? next.clipboardTypes.filter((item): item is string => typeof item === 'string')
+    : [...DEFAULTS.clipboardTypes]
+  next.clipboardPatterns = Array.isArray(next.clipboardPatterns)
+    ? next.clipboardPatterns.filter((item): item is string => typeof item === 'string')
+    : []
+  next.clipboardWhitelist = Array.isArray(next.clipboardWhitelist)
+    ? next.clipboardWhitelist.filter((item): item is string => typeof item === 'string')
+    : [...DEFAULTS.clipboardWhitelist]
+  if (next.clipboardNotifyStyle !== 'system' && next.clipboardNotifyStyle !== 'inapp') next.clipboardNotifyStyle = 'system'
+  if (next.coreChannel !== 'stable' && next.coreChannel !== 'nightly') next.coreChannel = 'stable'
+  for (const key of [
+    'deepSniff',
+    'useYtdlp',
+    'openFolderAfter',
+    'closeToTray',
+    'clipboardWatch',
+    'notifyOnComplete',
+    'playSoundOnComplete',
+    'checkUpdateOnStart',
+    'coreAutoCheck',
+    'coreAutoDownload',
+    'bilibiliDanmaku',
+    'writeCover',
+    'allowPrivatePreview'
+  ] as const) {
+    if (typeof next[key] !== 'boolean') next[key] = DEFAULTS[key]
+  }
   next.settingsVersion = 2
   if (!next.downloadDir) next.downloadDir = defaultDownloadDir()
   cache = next

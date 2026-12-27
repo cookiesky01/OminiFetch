@@ -16,9 +16,11 @@ import type {
   ResourceItem,
   Settings,
   SettingsScope,
+  TaskLoginRequired,
   UpdateInfo
 } from '../../shared/types'
 import type { NetdiskLoginPoll, NetdiskLoginQr, NetdiskLoginState } from '../../shared/netdisk'
+import type { ConvertMode } from '../../shared/convertFormats'
 
 export interface OmniApi {
   appInfo: () => Promise<AppInfo>
@@ -56,7 +58,7 @@ export interface OmniApi {
   onUpdateProgress: (cb: (p: { received: number; total: number; percent: number }) => void) => () => void
   coreStatus: () => Promise<{ current: string; bundled: string; dir: string; activeOverride: boolean; pending?: string }>
   coreCheck: (channel?: 'stable' | 'nightly', force?: boolean) => Promise<CoreUpdateInfo>
-  coreDownload: (info: CoreUpdateInfo) => Promise<{ ok: boolean; version?: string; error?: string }>
+  coreDownload: (info: CoreUpdateInfo) => Promise<{ ok: boolean; version?: string; error?: string; alreadyUpToDate?: boolean }>
   coreReset: () => Promise<{ ok: boolean }>
   denoStatus: () => Promise<{ installed: boolean; version?: string; path?: string }>
   installDeno: () => Promise<{ ok: boolean; version?: string; error?: string }>
@@ -64,7 +66,7 @@ export interface OmniApi {
   onCoreProgress: (cb: (p: { received: number; total: number; percent: number }) => void) => () => void
   nowPlaying: () => Promise<MediaSessionInfo[]>
   pickConvertFiles: () => Promise<string[]>
-  convertFiles: (files: string[], format: string, outDir: string, sameAsInput?: boolean) => Promise<{ outputs: string[]; errors: string[] }>
+  convertFiles: (files: string[], format: string, outDir: string, sameAsInput?: boolean, mode?: ConvertMode) => Promise<{ outputs: string[]; errors: string[] }>
   pluginsList: () => Promise<PluginInfo[]>
   installPlugin: () => Promise<{ ok: boolean; error?: string; plugin?: PluginInfo }>
   openPluginDir: () => Promise<string>
@@ -100,6 +102,7 @@ export interface OmniApi {
   taskStats: () => Promise<{ total: number; active: number; queued: number; completed: number; failed: number }>
   onTaskUpdate: (cb: (task: DownloadTask) => void) => () => void
   onTaskRemove: (cb: (id: string) => void) => () => void
+  onTaskLoginRequired: (cb: (payload: TaskLoginRequired) => void) => () => void
   download: {
     add: (items: ResourceItem[], dir?: string) => Promise<DownloadTask[]>
     pause: (id: string) => Promise<DownloadTask | undefined>
@@ -327,6 +330,7 @@ function createMockApi(): OmniApi {
     openFolderAfter: false,
     closeToTray: true,
     proxy: '',
+    allowPrivatePreview: false,
     kindPriority: ['video', 'audio', 'image', 'document', 'code', 'archive', 'subtitle', 'other'],
     clipboardWatch: true,
     clipboardNotifyStyle: 'system',
@@ -669,6 +673,7 @@ function createMockApi(): OmniApi {
       }
     },
     onTaskRemove: () => () => undefined,
+    onTaskLoginRequired: () => () => undefined,
     download: (() => {
       // mock 模式的计时器统一登记，暂停/取消/删除/清除时都要停掉，避免叠加泄漏
       const timers = new Map<string, ReturnType<typeof setInterval>>()

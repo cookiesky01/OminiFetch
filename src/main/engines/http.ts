@@ -313,7 +313,7 @@ async function downloadWithParts(
   const waitCooldown = async (): Promise<void> => {
     const remain = cooldownUntil - Date.now()
     if (remain <= 0) return
-    await sleep(Math.min(remain, 60_000))
+    await sleep(Math.min(remain, 60_000), runtime.signal)
   }
   const applyRateLimit = (err: unknown, attempt: number): void => {
     const status = (err as HttpStatusError).httpStatus ?? 0
@@ -388,7 +388,7 @@ async function downloadWithParts(
         }
         if (attempt > PART_RETRY) throw err
         runtime.note?.('分片重试 ' + attempt + '/' + PART_RETRY + '…')
-        await sleep(400 * attempt)
+        await sleep(400 * attempt, runtime.signal)
         continue
       }
       if (part.written >= need()) {
@@ -399,7 +399,7 @@ async function downloadWithParts(
       // 服务器提前断开：从当前偏移继续补齐
       attempt++
       if (attempt > PART_RETRY) throw new Error('分片写入不完整')
-      await new Promise((resolve) => setTimeout(resolve, 300 * attempt))
+      await sleep(300 * attempt, runtime.signal)
     }
   }
 
@@ -415,7 +415,8 @@ async function downloadWithParts(
           const cap = siteMaxConnections(input.url, input.connections || 1)
           if (running < cap) break
           if (runtime.signal.aborted) return
-          await sleep(250)
+          await sleep(250, runtime.signal)
+          if (runtime.signal.aborted) return
         }
         const part = takePart()
         if (!part) return
@@ -685,7 +686,7 @@ export async function downloadHttp(input: EngineInput): Promise<EngineOutput> {
               (lastError ? '：' + lastError.message : '')
           )
         }
-        await sleep(reconnectDelay)
+        await sleep(reconnectDelay, runtime.signal)
       }
     } catch (err) {
       if (runtime.signal.aborted || isAbortError(err)) throw err
@@ -871,13 +872,13 @@ async function downloadSingleStream(
           runtime.note?.(
             '服务器限流（HTTP ' + status + '），等待 ' + Math.ceil(delay / 1000) + ' 秒后继续…'
           )
-          await sleep(delay)
+          await sleep(delay, runtime.signal)
           continue
         }
         const status = (err as HttpStatusError).httpStatus ?? 0
         if (urls.length > 1 && status < 400 && attempt <= 2) {
           runtime.note?.('当前线路较慢或中断，正在切换线路重试…')
-          await sleep(300 * attempt)
+          await sleep(300 * attempt, runtime.signal)
           continue
         }
         throw err
@@ -1062,7 +1063,8 @@ function fetchRange(
         if (!pacerPaused && !backpressured) stream.resume()
       }
       flush = () => {
-        if (writing || settled) return
+        // 限速等待期间不能继续写已积压的 pending 块，否则 8MB 缓冲会一次性绕过限速
+        if (writing || settled || pacerPaused) return
         const item = pending.shift()
         if (!item) {
           if (streamEnded) done()
@@ -1085,13 +1087,15 @@ function fetchRange(
             p.consume(item.buffer.length).then(() => {
               pacerPaused = false
               maybeResume()
+              // 限速时间片到点后，再继续消费积压的写盘队列
+              flush()
             })
           }
           if (backpressured && pendingBytes < LOW_WATER) {
             backpressured = false
           }
           maybeResume()
-          flush()
+          if (!pacerPaused) flush()
         })
       }
     }
@@ -1173,6 +1177,22 @@ function makeAbort(): Error {
   return err
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+/** 可被 AbortSignal 打断的等待：取消/暂停后立即返回，让上层循环按 signal 退出 */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve()
+      return
+    }
+    let timer: NodeJS.Timeout | undefined
+    const onAbort = (): void => {
+      if (timer) clearTimeout(timer)
+      resolve()
+    }
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }

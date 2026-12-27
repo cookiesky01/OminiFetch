@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import { defaultHeaders, getText } from '../util/net'
 import { getGlobalPacer } from '../util/pacer'
 import { parseM3u8, type HlsSegment, type MediaPlaylist } from '../media/m3u8'
-import { fetchBuffer, mapLimit, parseHexIv, sleep } from './netUtil'
+import { fetchBuffer, mapLimit, parseHexIv } from './netUtil'
 import {
   concatBinary,
   concatWithList,
@@ -818,16 +818,22 @@ function statSizeOr0(file: string): number {
   }
 }
 
+function abortError(): Error {
+  return Object.assign(new Error('ABORTED'), { name: 'AbortError' })
+}
+
 async function fetchTextWithRetry(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<string> {
   let lastErr: Error | null = null
   for (let attempt = 1; attempt <= 4; attempt++) {
     try {
-      const res = await getText(url, { headers, timeoutMs: 30000 })
+      // 必须把 signal 传到网络层：否则暂停/取消要等最长的 30 秒超时 + 重试才生效
+      const res = await getText(url, { headers, timeoutMs: 30000, signal })
       if (res.status >= 400 || !res.text.includes('#EXTM3U')) {
         // 429/503：刷新播放列表也可能被限流，按 Retry-After 稍等再试（最多 10 秒，避免直播刷新卡太久）
         if ((res.status === 429 || res.status === 503) && attempt < 4) {
           const delay = Math.min(10_000, rateLimitDelay(parseRetryAfter(res.headers['retry-after']), attempt))
-          await sleep(delay)
+          await waitAbort(signal, delay)
+          if (signal.aborted) throw abortError()
           continue
         }
         throw new Error('播放列表 HTTP ' + res.status)
@@ -835,9 +841,10 @@ async function fetchTextWithRetry(url: string, headers: Record<string, string>, 
       return res.text
     } catch (err) {
       lastErr = err as Error
-      if (signal.aborted) throw Object.assign(new Error('ABORTED'), { name: 'AbortError' })
+      if (signal.aborted) throw abortError()
       if (attempt >= 4) break
-      await sleep(400 * attempt)
+      await waitAbort(signal, 400 * attempt)
+      if (signal.aborted) throw abortError()
     }
   }
   throw lastErr ?? new Error('播放列表获取失败')
@@ -855,15 +862,17 @@ async function fetchBufferWithRetry(
     try {
       return await fetchBuffer(url, headers, signal, maxBytes, undefined, range)
     } catch (err) {
-      if (signal.aborted) throw Object.assign(new Error('ABORTED'), { name: 'AbortError' })
+      if (signal.aborted) throw abortError()
       lastErr = err as Error
       // 分片被限流：按 Retry-After / 指数退避多试几次，别让一个 429 打断整场合并
       if (isRateLimitError(err) && attempt < 6) {
-        await sleep(rateLimitDelay((err as HttpStatusError).retryAfterMs ?? 0, attempt))
+        await waitAbort(signal, rateLimitDelay((err as HttpStatusError).retryAfterMs ?? 0, attempt))
+        if (signal.aborted) throw abortError()
         continue
       }
       if (attempt >= 3) break
-      await sleep(300 * attempt)
+      await waitAbort(signal, 300 * attempt)
+      if (signal.aborted) throw abortError()
     }
   }
   throw lastErr ?? new Error('分片下载失败')

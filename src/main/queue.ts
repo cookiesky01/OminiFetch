@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { shell } from 'electron'
-import { DownloadTask, ResourceItem, TaskStatus } from '../shared/types'
+import { DownloadTask, ResourceItem, TaskLoginRequired, TaskStatus } from '../shared/types'
 import { getSettings } from './settings'
 import { runEngine } from './engines'
 import { getGlobalPacer } from './util/pacer'
@@ -18,6 +18,7 @@ import { ffmpegArgs } from './ffmpeg'
 import { writeDanmakuAss } from './engines/danmaku'
 import { requestBuffer } from './util/net'
 import { batchAllDone, notifyBatchComplete } from './notify'
+import { detectLoginRequired } from './util/loginHint'
 
 interface InternalTask extends DownloadTask {
   item: ResourceItem
@@ -139,7 +140,8 @@ export class DownloadQueue {
 
   constructor(
     private onUpdate: (task: DownloadTask) => void,
-    private onRemoved?: (id: string) => void
+    private onRemoved?: (id: string) => void,
+    private onLoginRequired?: (payload: TaskLoginRequired) => void
   ) {
     this.load()
     // 启动时立即接手上次残留的排队任务
@@ -230,13 +232,18 @@ export class DownloadQueue {
     for (const item of items) {
       const dir = taskDirFor(baseDir, item, settings.autoFolder)
       // 同一条目重复添加（连续点击 / 自动录制重复触发）：已存在未结束的同 URL 同类型任务时跳过。
-      // 直播不能按 URL 去重：同一个直播间每次解析出的流地址带新的 expire/sign 参数，
-      // 而且用户「停止后再录」会被旧任务误判为重复、静默丢弃（表现为点了录制却没任务）。
+      // 直播不能按 URL 去重（每次解析的流地址带新 expire/sign 参数），改为按直播间 ID 去重：
+      // 同一房间同时只允许一个未结束的录制任务，避免手动与自动录制并发建出两个任务；
+      // 停止/失败/完成后旧任务已是终态，重新录制不受影响。
       const duplicated =
-        !item.live &&
-        [...this.tasks.values()].some(
-          (t) => t.url === item.url && t.kind === item.kind && !this.isTerminal(t.status)
-        )
+        item.live && item.liveRoomId
+          ? [...this.tasks.values()].some(
+              (t) => t.live && t.liveRoomId === item.liveRoomId && !this.isTerminal(t.status)
+            )
+          : !item.live &&
+            [...this.tasks.values()].some(
+              (t) => t.url === item.url && t.kind === item.kind && !this.isTerminal(t.status)
+            )
       if (duplicated) continue
       const variant = item.variants?.find((v) => v.id === item.selectedVariantId) ?? item.variants?.[0]
       const chosen = item.format && item.format !== 'original' ? item.format.toLowerCase() : ''
@@ -995,6 +1002,7 @@ export class DownloadQueue {
     } catch (err) {
       // 已被新一轮接管（继续/重启）或任务已删除：这一轮的异常不再改状态
       if (task.runId !== runId || !this.alive(task)) return
+      let loginRequired: TaskLoginRequired | null = null
       if ((err as Error & { liveMergeFailed?: boolean }).liveMergeFailed && (task.status as TaskStatus) === 'merging') {
         // 停止录制时 ffmpeg 合并失败：保留分段并明确报错，不能当成功也不能当“未录制到内容”
         task.error = '停止时录制分段合并失败，原始分段已保留在：' + path.join(tempRoot(), 'tasks', task.id, 'live')
@@ -1016,8 +1024,15 @@ export class DownloadQueue {
         const message = (err as Error).message || '下载失败'
         task.error = message
         const retries = task.retries ?? 0
+        // 登录失效重试没有意义，直接失败并弹登录窗，避免等 3s+8s 重试后才提示
+        const hint = detectLoginRequired(message, {
+          url: task.url,
+          pageUrl: task.item.pageUrl,
+          site: task.site,
+          netdisk: task.item.netdisk
+        })
         // 网络抖动 / 服务器临时抽风：自动退避重试；直播不重试（会下出重复片段）
-        if (!task.live && retries < AUTO_RETRY_MAX && isRetryableError(err as Error)) {
+        if (!hint && !task.live && retries < AUTO_RETRY_MAX && isRetryableError(err as Error)) {
           const delay = retries === 0 ? 3000 : 8000
           task.retries = retries + 1
           task.retryAt = Date.now() + delay
@@ -1035,11 +1050,28 @@ export class DownloadQueue {
           task.status = 'failed'
           task.stage = '失败'
           task.finishedAt = Date.now()
+          if (hint) {
+            loginRequired = {
+              taskId: task.id,
+              title: task.title,
+              label: hint.label,
+              reason: hint.reason,
+              provider: hint.provider,
+              loginUrl: hint.loginUrl
+            }
+          }
         }
       }
       task.speed = 0
       task.eta = 0
       this.emit(task)
+      if (loginRequired) {
+        try {
+          this.onLoginRequired?.(loginRequired)
+        } catch {
+          /* ignore */
+        }
+      }
     } finally {
       // 只有仍是本轮运行时才清空 controller，避免旧 finally 清掉新一轮的 controller
       if (task.runId === runId) {

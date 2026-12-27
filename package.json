@@ -1,6 +1,6 @@
 {
   "name": "omnifetch",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "OmniFetch · 多元下载器 — 网页资源嗅探、HLS/DASH 合并、网页离线保存、批量下载、双主题",
   "main": "out/main/index.js",
   "author": {

@@ -58,7 +58,7 @@ src/
     sniff.ts               内置浏览器抓包（隐藏窗口）
     previewServer.ts       本地预览代理
     ffmpeg.ts              ffmpeg 路径解析、探测、合并参数
-    convert.ts             图片 / 音频 / 视频格式转换
+    convert.ts             图片 / 音频 / 视频全格式互转与音轨无损分离
     watermark.ts           去水印（ffmpeg 模糊）
     settings.ts            配置读取、校验、合并、原子写入
     history.ts             解析记录（最近 40 条）

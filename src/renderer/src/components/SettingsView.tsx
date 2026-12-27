@@ -7,6 +7,51 @@ import { Changelog } from './Changelog'
 import { KIND_LABEL } from '../format'
 import { api } from '../api'
 
+/** 数字输入：编辑期间保留原始文本，失焦/回车才 clamp 并保存，避免逐字输入被中途改写（如 30 变 15 再变 150） */
+function NumberInput({
+  value,
+  min,
+  max,
+  step,
+  onChange
+}: {
+  value: number
+  min: number
+  max: number
+  step?: number
+  onChange: (value: number) => void
+}) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => {
+    setText(String(value))
+  }, [value])
+  const commit = () => {
+    const parsed = Number(text)
+    if (!Number.isFinite(parsed)) {
+      setText(String(value))
+      return
+    }
+    const clamped = Math.min(max, Math.max(min, Math.round(parsed)))
+    setText(String(clamped))
+    if (clamped !== value) onChange(clamped)
+  }
+  return (
+    <input
+      className="input number-input"
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      value={text}
+      onChange={(event) => setText(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+      }}
+    />
+  )
+}
+
 interface Props {
   settings: Settings
   engines: EngineStatus | null
@@ -69,7 +114,6 @@ export function SettingsView({
   onReset,
   onImportedSettings
 }: Props) {
-  const [patternsText, setPatternsText] = useState(settings.clipboardPatterns.join('\n'))
   const [proxyText, setProxyText] = useState(settings.proxy ?? '')
   const [section, setSection] = useState<'all' | 'download' | 'parse' | 'priority' | 'core' | 'notify' | 'advanced' | 'plugins' | 'backup' | 'appearance' | 'about' | 'changelog'>('download')
   const [coreInfo, setCoreInfo] = useState<CoreUpdateInfo | null>(null)
@@ -156,7 +200,7 @@ export function SettingsView({
     try {
       const info = await api.coreCheck(settings.coreChannel, force)
       setCoreInfo(info)
-      onToast(info.checkFailed ? (info.notes || '检查内核更新失败') : info.hasUpdate ? `发现内核新版本 ${info.latest}` : '内核已是最新版本', info.checkFailed || info.hasUpdate ? 'err' : 'ok')
+      onToast(info.checkFailed ? (info.notes || '检查内核更新失败') : info.hasUpdate ? `发现内核新版本 ${info.latest}` : '内核已是最新版本', info.checkFailed ? 'err' : 'ok')
     } catch (err) {
       onToast('检查内核更新失败：' + (err as Error).message, 'err')
     } finally {
@@ -170,7 +214,7 @@ export function SettingsView({
     try {
       const res = await api.coreDownload(coreInfo)
       if (res.ok) {
-        onToast(`内核 ${res.version} 已下载并生效`, 'ok')
+        onToast(res.alreadyUpToDate ? '内核已是最新版本' : `内核 ${res.version} 已下载并生效`, 'ok')
         refreshCore()
       } else onToast('内核下载失败：' + res.error, 'err')
     } catch (err) {
@@ -245,7 +289,6 @@ export function SettingsView({
       .toLowerCase()
       .includes(query)
   })
-  useEffect(() => setPatternsText(settings.clipboardPatterns.join('\n')), [settings.clipboardPatterns])
   useEffect(() => {
     void api.pluginsList().then(setPlugins).catch(() => setPlugins([]))
   }, [])
@@ -269,12 +312,6 @@ export function SettingsView({
     const [item] = next.splice(from, 1)
     next.splice(to, 0, item)
     onSave({ kindPriority: next })
-  }
-
-  const numberChange = (key: keyof Settings, min: number, max: number) => (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = Number(e.target.value)
-    if (!Number.isFinite(value)) return
-    onSave({ [key]: Math.min(max, Math.max(min, Math.round(value))) } as Partial<Settings>)
   }
 
   return (
@@ -353,7 +390,7 @@ export function SettingsView({
               <div className="field-hint">建议 2 - 4，过高可能被目标站点限速</div>
             </div>
             <div className="field-control">
-              <input className="input number-input" type="number" min={1} max={12} value={settings.maxConcurrent} onChange={numberChange('maxConcurrent', 1, 12)} />
+              <NumberInput value={settings.maxConcurrent} min={1} max={12} onChange={(value) => onSave({ maxConcurrent: value })} />
             </div>
           </div>
 
@@ -363,7 +400,7 @@ export function SettingsView({
               <div className="field-hint">分片并行数，默认 16；站点限流时可降到 8</div>
             </div>
             <div className="field-control">
-              <input className="input number-input" type="number" min={1} max={32} value={settings.connections} onChange={numberChange('connections', 1, 32)} />
+              <NumberInput value={settings.connections} min={1} max={32} onChange={(value) => onSave({ connections: value })} />
             </div>
           </div>
 
@@ -373,7 +410,7 @@ export function SettingsView({
               <div className="field-hint">单位 KB/s，填 0 表示不限速</div>
             </div>
             <div className="field-control">
-              <input className="input number-input" type="number" min={0} max={1048576} step={128} value={settings.speedLimitKbps} onChange={numberChange('speedLimitKbps', 0, 1048576)} />
+              <NumberInput value={settings.speedLimitKbps} min={0} max={1048576} step={128} onChange={(value) => onSave({ speedLimitKbps: value })} />
             </div>
           </div>
 
@@ -383,14 +420,12 @@ export function SettingsView({
               <div className="field-hint">每隔多少秒检查一次直播间是否开播，开播后自动录制；默认 30 秒</div>
             </div>
             <div className="field-control">
-              <input
-                className="input number-input"
-                type="number"
+              <NumberInput
+                value={settings.liveCheckIntervalSec ?? 30}
                 min={15}
                 max={300}
                 step={5}
-                value={settings.liveCheckIntervalSec ?? 30}
-                onChange={numberChange('liveCheckIntervalSec', 15, 300)}
+                onChange={(value) => onSave({ liveCheckIntervalSec: value })}
               />
             </div>
           </div>
@@ -476,6 +511,28 @@ export function SettingsView({
               <button className="btn btn-sm" onClick={onLogin}>
                 <Icon name="globe" size={14} /> 内置浏览器登录
               </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <div className="field-info">
+              <div className="field-label">局域网预览</div>
+              <div className="field-hint">允许预览 NAS / 本机 / 内网服务器中的文件；关闭时只允许公网地址，避免恶意网页借预览代理访问内网</div>
+            </div>
+            <div className="field-control">
+              <Switch
+                on={settings.allowPrivatePreview}
+                onClick={() => {
+                  if (
+                    !settings.allowPrivatePreview &&
+                    !window.confirm('开启后预览代理可访问本机与局域网地址，请仅在信任所预览内容时使用。确定开启吗？')
+                  ) {
+                    return
+                  }
+                  onSave({ allowPrivatePreview: !settings.allowPrivatePreview })
+                }}
+                label="允许预览本机与局域网地址"
+              />
             </div>
           </div>
         </section>

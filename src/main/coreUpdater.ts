@@ -45,10 +45,28 @@ function isTrustedCoreUrl(raw: string): boolean {
   }
 }
 
-/** 下载互斥：避免重复下载 / rename 竞争覆盖内核 */
-let coreDownloading = false
-/** 最近一次 checkCoreUpdate 返回的可信下载信息：downloadCoreUpdate 只接受它 */
-let lastCheckedDownload: { url: string; sha256: string } | null = null
+/** 下载互斥：避免重复下载 / rename 竞争覆盖内核；在途时复用同一个 Promise 而不是报错 */
+let activeDownload: Promise<{ ok: boolean; version?: string; error?: string; alreadyUpToDate?: boolean }> | null = null
+/**
+ * 记录近期 checkCoreUpdate 返回过的可信 (url, sha256) → 版本。
+ * 用 Map 而不是单一「最后一次」：后台自动检查与手动检查并发时不会互相覆盖/清空，
+ * 避免「内核信息与最近一次检查结果不一致」的误报。
+ */
+const checkedDownloads = new Map<string, { version: string; at: number }>()
+const CHECKED_TTL = 30 * 60 * 1000
+
+function downloadKey(url: string, sha256: string): string {
+  return url + '\n' + sha256
+}
+
+function rememberCheckedDownload(url: string, sha256: string, version: string): void {
+  if (!url || !sha256) return
+  const now = Date.now()
+  for (const [key, value] of checkedDownloads) {
+    if (now - value.at > CHECKED_TTL) checkedDownloads.delete(key)
+  }
+  checkedDownloads.set(downloadKey(url, sha256), { version, at: now })
+}
 
 interface GhAsset {
   name: string
@@ -210,8 +228,10 @@ export async function checkCoreUpdate(channel?: CoreChannel, force = false): Pro
     const release = Array.isArray(data) ? data[0] : data
     if (!release?.tag_name) throw new Error(' GitHub 未返回版本信息')
     const info = toInfo(release, ch, current)
-    // 记录本次检查结果：下载时只接受这里返回的地址与哈希，防止 renderer 伪造
-    lastCheckedDownload = info.downloadUrl && info.sha256 ? { url: info.downloadUrl, sha256: info.sha256.toLowerCase() } : null
+    // 记录本次检查结果：下载时只接受这里返回过的地址与哈希，防止 renderer 伪造
+    if (info.downloadUrl && info.sha256) {
+      rememberCheckedDownload(info.downloadUrl, info.sha256.toLowerCase(), info.latest)
+    }
     return info
   } catch (err) {
     return {
@@ -227,68 +247,93 @@ export async function checkCoreUpdate(channel?: CoreChannel, force = false): Pro
   }
 }
 
+type CoreProgress = (received: number, total: number) => void
+const progressListeners = new Set<CoreProgress>()
+
+export interface CoreDownloadResult {
+  ok: boolean
+  version?: string
+  error?: string
+  /** 目标版本已安装，无需重复下载（不算失败） */
+  alreadyUpToDate?: boolean
+}
+
 /** 下载并校验新内核，写入 userData 覆盖目录。返回是否成功。 */
 export async function downloadCoreUpdate(
   info: CoreUpdateInfo,
-  onProgress?: (received: number, total: number) => void
-): Promise<{ ok: boolean; version?: string; error?: string }> {
-  if (!info.downloadUrl) return { ok: false, error: '这个版本没有可下载的 yt-dlp.exe' }
-  // 下载互斥：同一时间只允许一个内核下载，避免重复下载 / rename 竞争
-  if (coreDownloading) return { ok: false, error: '内核正在下载中，请稍候' }
-  const url = String(info.downloadUrl)
-  // 只允许 GitHub 官方地址，防止 renderer 传入任意 URL（含内网 SSRF）
-  if (!isTrustedCoreUrl(url)) return { ok: false, error: '内核下载地址不受信任（只允许 GitHub 官方地址）' }
-  // sha256 必须存在，否则无法确认下载内容就是发布包
-  const sha256 = typeof info.sha256 === 'string' ? info.sha256.trim().toLowerCase() : ''
-  if (!/^[a-f0-9]{64}$/.test(sha256)) {
-    return { ok: false, error: '缺少内核 SHA-256 校验值，已拒绝下载（请先检查更新）' }
-  }
-  // 只接受 main 进程 checkCoreUpdate 刚返回的地址与哈希，防止 renderer 伪造
-  if (!lastCheckedDownload || lastCheckedDownload.url !== url || lastCheckedDownload.sha256 !== sha256) {
-    return { ok: false, error: '内核信息与最近一次检查结果不一致，请重新检查更新' }
-  }
-  coreDownloading = true
-  const dir = overrideDir()
-  const tmp = path.join(dir, 'yt-dlp.exe.download')
+  onProgress?: CoreProgress
+): Promise<CoreDownloadResult> {
+  if (onProgress) progressListeners.add(onProgress)
   try {
-    fs.mkdirSync(dir, { recursive: true })
-    const res = await requestBuffer(url, {
-      timeoutMs: 180000,
-      maxBytes: 100 * 1024 * 1024,
-      headers: { 'User-Agent': 'OmniFetch-core-update' }
+    // 后台自动下载与设置页手动下载并发时复用同一个任务，不再报「正在下载中」的失败弹窗
+    if (activeDownload) return activeDownload
+    const task = (async (): Promise<CoreDownloadResult> => {
+      if (!info.downloadUrl) return { ok: false, error: '这个版本没有可下载的 yt-dlp.exe' }
+      const url = String(info.downloadUrl)
+      // 只允许 GitHub 官方地址，防止 renderer 传入任意 URL（含内网 SSRF）
+      if (!isTrustedCoreUrl(url)) return { ok: false, error: '内核下载地址不受信任（只允许 GitHub 官方地址）' }
+      // sha256 必须存在，否则无法确认下载内容就是发布包
+      const sha256 = typeof info.sha256 === 'string' ? info.sha256.trim().toLowerCase() : ''
+      if (!/^[a-f0-9]{64}$/.test(sha256)) {
+        return { ok: false, error: '缺少内核 SHA-256 校验值，已拒绝下载（请先检查更新）' }
+      }
+      // 只接受 checkCoreUpdate 最近返回过的地址与哈希，防止 renderer 伪造
+      const checked = checkedDownloads.get(downloadKey(url, sha256))
+      if (!checked || checked.version !== info.latest || Date.now() - checked.at > CHECKED_TTL) {
+        return { ok: false, error: '内核信息与检查结果不一致，请重新检查更新' }
+      }
+      // 已安装目标版本（后台自动下载刚完成等）：直接返回成功，不弹下载失败
+      const meta = readMeta()
+      if (!fs.existsSync(resetMark()) && meta?.version === info.latest && fs.existsSync(overrideExe())) {
+        return { ok: true, version: info.latest, alreadyUpToDate: true }
+      }
+      const dir = overrideDir()
+      const tmp = path.join(dir, 'yt-dlp.exe.download')
+      try {
+        fs.mkdirSync(dir, { recursive: true })
+        const res = await requestBuffer(url, {
+          timeoutMs: 180000,
+          maxBytes: 100 * 1024 * 1024,
+          headers: { 'User-Agent': 'OmniFetch-core-update' }
+        })
+        if (res.status !== 200) throw new Error('下载失败 HTTP ' + res.status)
+        const body = res.body
+        for (const cb of progressListeners) cb(body.length, body.length)
+        // 基本有效性检查：MZ 头（Windows 可执行文件）
+        if (body.length < 1024 * 1024 || body[0] !== 0x4d || body[1] !== 0x5a) {
+          throw new Error('下载的文件不是有效的 yt-dlp.exe')
+        }
+        // SHA-256 必须校验通过（缺失/不一致都拒绝安装）
+        const digest = crypto.createHash('sha256').update(body).digest('hex')
+        if (digest !== sha256) {
+          throw new Error('内核文件校验不通过（可能下载不完整或被改动），已放弃安装')
+        }
+        fs.writeFileSync(tmp, body)
+        fs.renameSync(tmp, overrideExe())
+        fs.writeFileSync(versionFile(), JSON.stringify({ version: info.latest, channel: info.channel }, null, 2), 'utf8')
+        try {
+          fs.unlinkSync(resetMark())
+        } catch {
+          /* ignore */
+        }
+        // 内核文件换了，缓存的版本号作废
+        clearVersionCache()
+        return { ok: true, version: info.latest }
+      } catch (err) {
+        try {
+          fs.rmSync(tmp, { force: true })
+        } catch {
+          /* ignore */
+        }
+        return { ok: false, error: (err as Error).message }
+      }
+    })()
+    activeDownload = task
+    return await task.finally(() => {
+      if (activeDownload === task) activeDownload = null
     })
-    if (res.status !== 200) throw new Error('下载失败 HTTP ' + res.status)
-    const body = res.body
-    onProgress?.(body.length, body.length)
-    // 基本有效性检查：MZ 头（Windows 可执行文件）
-    if (body.length < 1024 * 1024 || body[0] !== 0x4d || body[1] !== 0x5a) {
-      throw new Error('下载的文件不是有效的 yt-dlp.exe')
-    }
-    // SHA-256 必须校验通过（缺失/不一致都拒绝安装）
-    const digest = crypto.createHash('sha256').update(body).digest('hex')
-    if (digest !== sha256) {
-      throw new Error('内核文件校验不通过（可能下载不完整或被改动），已放弃安装')
-    }
-    fs.writeFileSync(tmp, body)
-    fs.renameSync(tmp, overrideExe())
-    fs.writeFileSync(versionFile(), JSON.stringify({ version: info.latest, channel: info.channel }, null, 2), 'utf8')
-    try {
-      fs.unlinkSync(resetMark())
-    } catch {
-      /* ignore */
-    }
-    // 内核文件换了，缓存的版本号作废
-    clearVersionCache()
-    return { ok: true, version: info.latest }
-  } catch (err) {
-    try {
-      fs.rmSync(tmp, { force: true })
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, error: (err as Error).message }
   } finally {
-    coreDownloading = false
+    if (onProgress) progressListeners.delete(onProgress)
   }
 }
 
@@ -297,6 +342,7 @@ export function resetCore(): void {
   try {
     fs.writeFileSync(resetMark(), String(Date.now()), 'utf8')
     clearVersionCache()
+    checkedDownloads.clear()
   } catch {
     /* ignore */
   }

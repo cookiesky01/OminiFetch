@@ -1,27 +1,32 @@
 import { useMemo, useState } from 'react'
 import type { Settings } from '../../../shared/types'
+import {
+  defaultFormatFor,
+  formatGroups,
+  formatsForMode,
+  isAudioFormat,
+  kindOfFile,
+  type ConvertMode,
+  type MediaKind
+} from '../../../shared/convertFormats'
 import { Icon } from '../icons'
 import { api } from '../api'
 
-const IMAGE_FORMATS = ['jpg', 'png', 'webp', 'bmp']
-const AUDIO_FORMATS = ['mp3', 'm4a', 'flac', 'wav']
-const VIDEO_FORMATS = ['mp4', 'mkv', 'webm', 'gif']
+const KIND_LABEL: Record<MediaKind, string> = {
+  video: '视频',
+  audio: '音频',
+  image: '图片',
+  other: '其他'
+}
 
 interface Props {
   settings: Settings | null
   onToast: (text: string, kind?: 'ok' | 'err' | 'info') => void
 }
 
-function kindOf(file: string): 'image' | 'audio' | 'video' | 'other' {
-  const ext = file.split('.').pop()?.toLowerCase() ?? ''
-  if (IMAGE_FORMATS.includes(ext)) return 'image'
-  if (AUDIO_FORMATS.includes(ext)) return 'audio'
-  if (['mp4', 'mkv', 'mov', 'avi', 'flv', 'webm', 'm4v'].includes(ext)) return 'video'
-  return 'other'
-}
-
 export function ConvertView({ settings, onToast }: Props) {
   const [files, setFiles] = useState<string[]>([])
+  const [mode, setMode] = useState<ConvertMode>('convert')
   const [format, setFormat] = useState('mp4')
   const [outDir, setOutDir] = useState(settings?.downloadDir ?? '')
   const [sameAsInput, setSameAsInput] = useState(false)
@@ -29,21 +34,19 @@ export function ConvertView({ settings, onToast }: Props) {
   const [result, setResult] = useState<{ outputs: string[]; errors: string[] } | null>(null)
   const [dragOver, setDragOver] = useState(false)
 
-  const formats = useMemo(() => {
-    const kinds = new Set(files.map(kindOf))
-    const options: string[] = []
-    if (kinds.has('video') || kinds.has('other')) options.push(...VIDEO_FORMATS)
-    if (kinds.has('audio') || kinds.has('other')) options.push(...AUDIO_FORMATS)
-    if (kinds.has('image') || kinds.has('other')) options.push(...IMAGE_FORMATS)
-    const result = [...new Set(options)]
-    return result.length ? result : VIDEO_FORMATS
-  }, [files])
+  const formats = useMemo(() => formatsForMode(mode), [mode])
+  const groups = useMemo(() => formatGroups(mode), [mode])
+  const effectiveFormat = formats.includes(format) ? format : formats[0]
+
+  const changeMode = (next: ConvertMode) => {
+    setMode(next)
+    if (next === 'extract' && !isAudioFormat(format)) setFormat('mp3')
+  }
 
   const addPaths = (picked: string[]) => {
     if (!picked.length) return
     setFiles((prev) => [...new Set([...prev, ...picked])])
-    const first = kindOf(picked[0])
-    const next = first === 'image' ? 'png' : first === 'audio' ? 'mp3' : 'mp4'
+    const next = mode === 'extract' ? 'mp3' : defaultFormatFor(kindOfFile(picked[0]))
     setFormat(next)
     onToast('已选择 ' + picked.length + ' 个文件', 'ok')
   }
@@ -83,9 +86,12 @@ export function ConvertView({ settings, onToast }: Props) {
     setBusy(true)
     setResult(null)
     try {
-      const res = await api.convertFiles(files, format, outDir || settings?.downloadDir || '', sameAsInput)
+      const res = await api.convertFiles(files, effectiveFormat, outDir || settings?.downloadDir || '', sameAsInput, mode)
       setResult(res)
-      onToast('转换完成：' + res.outputs.length + ' 个成功' + (res.errors.length ? '，' + res.errors.length + ' 个失败' : ''), res.errors.length ? 'err' : 'ok')
+      onToast(
+        (mode === 'extract' ? '分离音频完成：' : '转换完成：') + res.outputs.length + ' 个成功' + (res.errors.length ? '，' + res.errors.length + ' 个失败' : ''),
+        res.errors.length ? 'err' : 'ok'
+      )
     } catch (err) {
       onToast('转换失败：' + (err as Error).message, 'err')
     } finally {
@@ -106,7 +112,23 @@ export function ConvertView({ settings, onToast }: Props) {
         onDrop={onDrop}
       >
         <h3 className="panel-title"><Icon name="refresh" size={16} /> 格式转换</h3>
-        <p className="panel-desc">图片、音频、视频本地转码，使用内置 ffmpeg，不上传文件。</p>
+        <p className="panel-desc">图片、音频、视频本地互转与音轨分离，使用内置 ffmpeg，不上传文件。</p>
+        <div className="convert-mode">
+          <button
+            className={'btn btn-sm' + (mode === 'convert' ? ' btn-primary' : '')}
+            onClick={() => changeMode('convert')}
+            disabled={busy}
+          >
+            格式转换（全格式互转）
+          </button>
+          <button
+            className={'btn btn-sm' + (mode === 'extract' ? ' btn-primary' : '')}
+            onClick={() => changeMode('extract')}
+            disabled={busy}
+          >
+            分离音频（只取音轨）
+          </button>
+        </div>
         <div className="field">
           <div className="field-info">
             <div className="field-label">文件</div>
@@ -123,6 +145,7 @@ export function ConvertView({ settings, onToast }: Props) {
           <div className="convert-files">
             {files.map((file) => (
               <div className="convert-file" key={file}>
+                <span className="tag-note">{KIND_LABEL[kindOfFile(file)]}</span>
                 <span className="convert-file-name" title={file}>{file.split(/[\\/]/).pop()}</span>
                 <button className="icon-btn" title="移除" onClick={() => setFiles(files.filter((f) => f !== file))}>
                   <Icon name="close" size={14} />
@@ -139,13 +162,21 @@ export function ConvertView({ settings, onToast }: Props) {
 
         <div className="field">
           <div className="field-info">
-            <div className="field-label">输出格式</div>
-            <div className="field-hint">图片可转 PNG / JPG / WEBP；音频 MP3 / M4A / FLAC / WAV；视频 MP4 / MKV / WEBM / GIF</div>
+            <div className="field-label">{mode === 'extract' ? '音轨格式' : '输出格式'}</div>
+            <div className="field-hint">
+              {mode === 'extract'
+                ? '去掉画面只保留音轨；原音轨与目标容器兼容时无损拷贝，否则重新编码。'
+                : '任意类型均可互转：视频 → WAV / MP3 / GIF / 图片、图片 → MP4 / GIF、音频 → MP4 等。'}
+            </div>
           </div>
           <div className="field-control">
-            <select className="select" value={format} onChange={(e) => setFormat(e.target.value)}>
-              {formats.map((item) => (
-                <option value={item} key={item}>{item.toUpperCase()}</option>
+            <select className="select" value={effectiveFormat} onChange={(e) => setFormat(e.target.value)}>
+              {groups.map((group) => (
+                <optgroup label={group.label} key={group.label}>
+                  {group.formats.map((item) => (
+                    <option value={item} key={item}>{item.toUpperCase()}</option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </div>
@@ -169,7 +200,7 @@ export function ConvertView({ settings, onToast }: Props) {
 
         <div className="convert-actions">
           <button className="btn btn-primary" disabled={busy || !files.length} onClick={() => void run()}>
-            <Icon name="refresh" size={15} /> {busy ? '转换中…' : '开始转换'}
+            <Icon name="refresh" size={15} /> {busy ? '处理中…' : mode === 'extract' ? '开始分离音频' : '开始转换'}
           </button>
           {files.length ? <button className="btn btn-sm" onClick={() => setFiles([])} disabled={busy}>清空</button> : null}
           <button className="btn btn-sm" onClick={() => void openOutput()} disabled={!files.length && !result?.outputs.length}>

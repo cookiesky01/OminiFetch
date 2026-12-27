@@ -1,5 +1,6 @@
 import type { ResourceItem } from '../../../shared/types'
 import { netdiskProviderMeta } from '../../../shared/netdisk'
+import { formatGroups } from '../../../shared/convertFormats'
 import { Icon } from '../icons'
 import {
   formatBytes,
@@ -83,27 +84,21 @@ export function ResourceCard({ item, checked, downloaded, onToggle, onDownload, 
                 ))}
               </select>
             ) : null}
-            {item.kind === 'video' || item.kind === 'audio' ? (
+            {item.kind === 'video' || item.kind === 'audio' || item.kind === 'image' ? (
               <select
                 className="variant-select format-select"
                 value={item.format ?? 'original'}
                 onChange={(e) => onFormat(e.target.value)}
-                title="输出格式"
+                title="输出格式（视频可选音频格式以分离音轨）"
               >
                 <option value="original">原始格式</option>
-                {item.kind === 'video' ? (
-                  <>
-                    <option value="mp4">MP4</option>
-                    <option value="mkv">MKV</option>
-                  </>
-                ) : (
-                  <>
-                    <option value="mp3">MP3</option>
-                    <option value="m4a">M4A</option>
-                    <option value="flac">FLAC</option>
-                    <option value="wav">WAV</option>
-                  </>
-                )}
+                {formatGroups().map((group) => (
+                  <optgroup label={group.label} key={group.label}>
+                    {group.formats.map((ext) => (
+                      <option value={ext} key={ext}>{ext.toUpperCase()}</option>
+                    ))}
+                  </optgroup>
+                ))}
               </select>
             ) : null}
             {needLogin ? <span className="tag-note need-login">需登录{loginLabel}</span> : null}

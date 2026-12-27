@@ -4,10 +4,12 @@ import { Icon } from '../icons'
 import { ResourceCard } from './ResourceCard'
 import { NetdiskTree } from './NetdiskTree'
 import { ContextMenu } from './ContextMenu'
+import { ClipModal } from './ClipModal'
 import { api } from '../api'
 import { KIND_LABEL, KIND_ORDER, formatBytes, formatDuration, kindIcon } from '../format'
 import { netdiskProviderMeta } from '../../../shared/netdisk'
 import { rejoinBrokenUrls } from '../../../shared/urls'
+import { formatClipHms } from '../../../shared/clip'
 
 /** 网盘分享链接（允许省略协议，方便直接粘贴「pan.baidu.com/s/xxx 提取码」这类文案） */
 const NETDISK_URL_RE =
@@ -89,7 +91,7 @@ interface Props {
   onLogin: (url: string) => void
   onNowPlaying: () => void
   onOpenFolder: () => void
-  onOpenTasks: () => void
+  onOpenHistory: () => void
   onPickDir: () => void
   onOpenSettings: () => void
   downloaded: Set<string>
@@ -136,6 +138,7 @@ export function AnalyzeView(props: Props) {
   const [loginSites, setLoginSites] = useState<Array<{ host: string; label: string }>>([])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
+  const [clipTarget, setClipTarget] = useState<ResourceItem | null>(null)
   const [sourceIndex, setSourceIndex] = useState<number | 'all'>('all')
   const resultsSignature = useMemo(
     () => props.results.map((r) => r.originalUrl || r.url).join('\u0001'),
@@ -156,6 +159,16 @@ export function AnalyzeView(props: Props) {
   useEffect(() => {
     if (props.analyzing) setSourceIndex('all')
   }, [props.analyzing])
+
+  // 选集弹窗支持 Esc 关闭
+  useEffect(() => {
+    if (!pickerOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPickerOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pickerOpen])
 
   // 旧解析记录/粘贴内容里可能把网盘链接拆成两行，输入框里也顺手接回去
   useEffect(() => {
@@ -375,34 +388,7 @@ export function AnalyzeView(props: Props) {
         props.onToast('该资源暂不支持片段下载（目前支持 B站 / YouTube 等站点解析资源）', 'err')
         return
       }
-      const text = window.prompt('输入片段起止时间，例如 1:23-2:30 或 83-150（秒）', '')
-      if (!text) return
-      const parts = text.trim().split(/\s*[-~到]\s*/)
-      const parse = (value: string): number => {
-        const bits = value.split(':').map((part) => Number(part))
-        if (bits.some((part) => !Number.isFinite(part) || part < 0)) return NaN
-        return bits.reduce((sum, part) => sum * 60 + part, 0)
-      }
-      const start = parse(parts[0] ?? '')
-      const end = parse(parts[1] ?? '')
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-        props.onToast('时间格式不对：请用 1:23-2:30 或 83-150', 'err')
-        return
-      }
-      const hms = (value: number) => {
-        const total = Math.floor(value)
-        const h = Math.floor(total / 3600)
-        const m = Math.floor((total % 3600) / 60)
-        const s = total % 60
-        return [h, m, s].map((part) => String(part).padStart(2, '0')).join(':')
-      }
-      downloadItems([
-        {
-          ...item,
-          clip: { start, end },
-          title: item.title + ' [片段 ' + hms(start) + '-' + hms(end) + ']'
-        }
-      ])
+      setClipTarget(item)
     }
     return (
     <ResourceCard
@@ -608,8 +594,8 @@ export function AnalyzeView(props: Props) {
           >
             <Icon name="shield" size={14} /> 登录网站
           </button>
-          <button className="quick-chip" onClick={props.onOpenTasks}>
-            <Icon name="clock" size={14} /> 历史记录
+          <button className="quick-chip" onClick={props.onOpenHistory}>
+            <Icon name="clock" size={14} /> 解析记录
           </button>
         </div>
 
@@ -863,6 +849,25 @@ export function AnalyzeView(props: Props) {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {clipTarget ? (
+        <ClipModal
+          item={clipTarget}
+          onClose={() => setClipTarget(null)}
+          onConfirm={(start, end) => {
+            const target = clipTarget
+            setClipTarget(null)
+            if (!target) return
+            downloadItems([
+              {
+                ...target,
+                clip: { start, end },
+                title: target.title + ' [片段 ' + formatClipHms(start) + '-' + formatClipHms(end) + ']'
+              }
+            ])
+          }}
+        />
       ) : null}
     </div>
   )

@@ -53,7 +53,9 @@ export function requestBuffer(url: string, opts: RequestOptions = {}): Promise<B
       method: opts.method,
       headers: opts.headers,
       timeoutMs: opts.timeoutMs,
-      maxBytes: opts.maxBytes
+      maxBytes: opts.maxBytes,
+      signal: opts.signal,
+      redirect: opts.redirect
     })
   })
 }

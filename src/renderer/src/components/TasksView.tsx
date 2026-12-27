@@ -79,7 +79,17 @@ export function TasksView(props: Props) {
         }
         const prevIds = Object.keys(prev)
         const nextIds = Object.keys(next)
-        if (prevIds.length === nextIds.length && nextIds.every((id) => (prev[id]?.length ?? -1) === next[id].length)) {
+        // 必须比较实际速度值：只比长度时采样填满 40 点后曲线会永久冻结
+        if (
+          prevIds.length === nextIds.length &&
+          nextIds.every((id) => {
+            const before = prev[id]
+            const after = next[id]
+            if (!before || before.length !== after.length) return false
+            for (let i = 0; i < after.length; i += 1) if (before[i] !== after[i]) return false
+            return true
+          })
+        ) {
           return prev
         }
         return next

@@ -25,7 +25,7 @@
 
 **OmniFetch** 是一个面向 Windows 的本地下载工具：把网页、站点、网盘、磁力/直播里的可下载资源集中列出来，支持批量解析、队列下载、在线预览、格式转换与更新校验。内置浏览器登录态、ffmpeg 与 yt-dlp，装完即用，不依赖系统安装 Python、ffmpeg 或浏览器。
 
-> **当前版本 1.7.1**：检查更新改为以 GitHub Releases 为准并校验 SHA-256；修复取消/暂停后处理、BT 取消等待与直播导入问题；任务列表更新不再整页重渲染；文档迁移到 MkDocs / Read the Docs。完整记录见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+> **当前版本 1.7.2（本地构建）**：新增全格式多元转换与「分离音频」、局域网预览开关；修复预览重定向安全校验、内核更新误报下载失败、需登录失败自动弹窗与 Windows 通知点击唤起主界面等问题。完整记录见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ## 亮点
 
@@ -34,7 +34,7 @@
 - **站点专项解析**：内置 yt-dlp 覆盖 YouTube、Bilibili 等站点，同时自研抖音、快手、小红书、TikTok、X (Twitter)、Instagram、微博等图文/视频解析；B站支持 UP 主 / 收藏夹 / 合集 / 系列列表、字幕、弹幕 ASS 与烧录、片段下载。
 - **网盘与磁力**：百度 / 夸克 / 123 云盘 / Mega 按真实文件夹层级展示，支持展开收起、整文件夹下载、提取码识别与登录验证；磁力与 `.torrent` 先列出文件，再勾选下载、断点续传、退出后可继续。
 - **直播录制**：B站 / 抖音 / 斗鱼直播间加入监控，开播自动录制、下播自动保存；断流自动重连，暂停后继续不丢内容，斗鱼直链过期自动换新地址。
-- **预览与处理**：图片、视频、音频、文本/代码、PDF 在线预览；图片 / 音频 / 视频格式转换（MP4 / MKV / MP3 / M4A / FLAC / WAV 等）；图片/视频框选去水印；封面保存与写入 MP4。
+- **预览与处理**：图片、视频、音频、文本/代码、PDF 在线预览（可选开启局域网预览）；视频 / 音频 / 图片全格式互转（MP4 / MKV / WEBM / FLV / GIF、MP3 / M4A / WAV / FLAC / OGG / AAC、JPG / PNG / WEBP / BMP），并支持「分离音频」无损提取音轨；图片/视频框选去水印；封面保存与写入 MP4。
 - **桌面级体验**：任务队列持久化、解析记录、全局搜索（`Ctrl+K`）、剪贴板监听、自定义全局快捷键、系统托盘、自动分类文件夹、全局限速、代理设置、配置备份迁移；蓝白 / 蓝黑暗色双主题。
 - **更新也本地可控**：应用启动后检查 GitHub Releases 最新正式版并校验 SHA-256；`update.json` 仅作备用源与镜像补充；yt-dlp 内核与 YouTube Deno 组件支持在线更新与回退，所有数据保存在本机。
 
@@ -62,15 +62,15 @@
 ### 1. 下载安装（Windows 10/11 x64）
 
 - **GitHub Releases（推荐）**：<https://github.com/cookiesky01/OminiFetch/releases/latest>  
-  下载 `OmniFetch-1.7.1-Setup.exe`。安装包为中文 NSIS 向导，支持自选安装目录、桌面 / 开始菜单快捷方式与卸载器。
-- **百度网盘（GitHub 访问不畅时）**：<https://pan.baidu.com/s/1kwmaVx1uF_gL2PbgaaHgLw?pwd=2026>，提取码 `2026`。  
+  下载 `OmniFetch-1.7.2-Setup.exe`（正式发布后提供；当前可先在项目根目录执行 `npm run dist` 本地构建）。安装包为中文 NSIS 向导，支持自选安装目录、桌面 / 开始菜单快捷方式与卸载器。
+- **百度网盘（GitHub 访问不畅时）**：<https://pan.baidu.com/s/1kwmaVx1uF_gL2PbgaaHgLw?pwd=2026>，提取码 `2026`（镜像暂为 1.7.1，正式发布 1.7.2 后同步）。  
   也可以在应用内「设置 → 关于」点击手动下载，或使用应用内更新。
 
 | 产物 | 说明 |
 |---|---|
-| `OmniFetch-1.7.1-Setup.exe` | Windows x64 安装版；内置 ffmpeg 与 yt-dlp，装完即用；含 GPL-3.0 许可页与卸载器 |
+| `OmniFetch-1.7.2-Setup.exe` | Windows x64 安装版；内置 ffmpeg 与 yt-dlp，装完即用；含 GPL-3.0 许可页与卸载器 |
 
-- **校验**：Release 资产提供 `digest`（SHA-256）时应用内更新会自动校验；也可从 `update.json` 获取 SHA-256，或本地执行 `Get-FileHash .\OmniFetch-1.7.1-Setup.exe -Algorithm SHA256`。
+- **校验**：Release 资产提供 `digest`（SHA-256）时应用内更新会自动校验；也可从 `update.json` 获取 SHA-256，或本地执行 `Get-FileHash .\OmniFetch-1.7.2-Setup.exe -Algorithm SHA256`。
 - **未签名**：首次运行 SmartScreen 可能提示“更多信息 → 仍要运行”；介意可自行从源码构建。
 - **系统要求**：Windows 10/11 x64；无需手动安装 ffmpeg、Python 或浏览器。
 

@@ -102,9 +102,10 @@ function ensureAlive(signal?: AbortSignal): void {
 const SHORT_LINK_HOST =
   /(^|\.)(xhslink\.com|t\.co|b23\.tv|v\.douyin\.com|v\.kuaishou\.com|v\.m\.chenzhongtech\.com|chenzhongtech\.com|kuaishou\.app|url\.cn|t\.cn|dwz\.cn|suo\.im|sourl\.cn|w\.url\.cn|163cn\.tv|bili2233\.cn|m\.tb\.cn|bit\.ly|tinyurl\.com|t\.ly|rebrand\.ly|shorturl\.at|is\.gd|goo\.gl|ow\.ly|pse\.is|trib\.al|fb\.watch|picsum\.photos)$/i
 
-async function resolveShortLink(url: string): Promise<string> {
+async function resolveShortLink(url: string, signal?: AbortSignal): Promise<string> {
   let current = url
   for (let i = 0; i < 5; i++) {
+    ensureAlive(signal)
     let host = ''
     try {
       host = new URL(current).hostname
@@ -119,12 +120,27 @@ async function resolveShortLink(url: string): Promise<string> {
         redirect: 'manual',
         timeoutMs: 12000,
         maxBytes: 256 * 1024,
-        headers: headersFor(current)
+        headers: headersFor(current),
+        signal
       })
+      if (signal?.aborted) {
+        const error = new Error('ABORTED')
+        error.name = 'AbortError'
+        throw error
+      }
       const location = header(response.headers, 'location') || ''
       if (response.status < 300 || response.status >= 400 || !location) return current
-      current = new URL(location, current).href
-    } catch {
+      let next: string
+      try {
+        next = new URL(location, current).href
+      } catch {
+        return current
+      }
+      // 短链只应跳转到 http(s)，拒绝跳到 file:// 等协议
+      if (!/^https?:\/\//i.test(next)) return current
+      current = next
+    } catch (err) {
+      if (signal?.aborted || (err as Error)?.name === 'AbortError') throw err
       return current
     }
   }
@@ -332,7 +348,7 @@ export async function analyzeUrls(urls: string[], ctx: AnalyzeContext): Promise<
     }
     let url = normalized
     const originalUrl = url
-    url = await resolveShortLink(url)
+    url = await resolveShortLink(url, ctx.signal)
     const started = Date.now()
     const warning: string[] = []
     const items: ResourceItem[] = []
@@ -400,6 +416,7 @@ export async function analyzeUrls(urls: string[], ctx: AnalyzeContext): Promise<
             specialized = true
           }
         } catch (err) {
+          if ((err as Error)?.name === 'AbortError' || ctx.signal?.aborted) throw err
           warning.push('抖音页面解析失败：' + (err as Error).message)
         }
       }
@@ -407,8 +424,9 @@ export async function analyzeUrls(urls: string[], ctx: AnalyzeContext): Promise<
       if (/live\.bilibili\.com/i.test(url)) {
         notify('解析 B 站直播')
         try {
-          items.push(...(await buildBilibiliLiveItems(url, warning, ctx.liveQuality)))
+          items.push(...(await buildBilibiliLiveItems(url, warning, ctx.liveQuality, ctx.signal)))
         } catch (err) {
+          if ((err as Error)?.name === 'AbortError' || ctx.signal?.aborted) throw err
           warning.push('B站直播解析失败：' + (err as Error).message)
         }
         return { url, originalUrl, pageTitle, items: dedupe(items), warnings: warning, elapsed: Date.now() - started }
@@ -417,9 +435,10 @@ export async function analyzeUrls(urls: string[], ctx: AnalyzeContext): Promise<
       if (/live\.douyin\.com/i.test(url)) {
         notify('解析抖音直播')
         try {
-          const liveItems = await buildDouyinLiveItems(url, warning, ctx.liveQuality)
+          const liveItems = await buildDouyinLiveItems(url, warning, ctx.liveQuality, ctx.signal)
           items.push(...liveItems)
         } catch (err) {
+          if ((err as Error)?.name === 'AbortError' || ctx.signal?.aborted) throw err
           warning.push('抖音直播解析失败：' + (err as Error).message)
         }
         return { url, originalUrl, pageTitle, items: dedupe(items), warnings: warning, elapsed: Date.now() - started }
@@ -654,8 +673,9 @@ export async function analyzeUrls(urls: string[], ctx: AnalyzeContext): Promise<
 
       if (/live\.kuaishou\.com|kuaishou\.com\/u\//i.test(url)) {
         try {
-          items.push(...(await buildKuaishouLiveItems(url, warning)))
+          items.push(...(await buildKuaishouLiveItems(url, warning, ctx.signal)))
         } catch (err) {
+          if ((err as Error)?.name === 'AbortError' || ctx.signal?.aborted) throw err
           warning.push('快手直播解析失败：' + (err as Error).message)
         }
       }
@@ -1089,7 +1109,8 @@ function makeItem(seed: ItemSeed): ResourceItem {
   }
 }
 
-async function buildBilibiliLiveItems(url: string, warnings: string[], quality?: string): Promise<ResourceItem[]> {
+async function buildBilibiliLiveItems(url: string, warnings: string[], quality?: string, signal?: AbortSignal): Promise<ResourceItem[]> {
+  ensureAlive(signal)
   const roomId = /live\.bilibili\.com\/(\d+)/i.exec(url)?.[1]
   if (!roomId) throw new Error('无法识别直播间号')
   let title = 'B站直播 ' + roomId
@@ -1097,17 +1118,20 @@ async function buildBilibiliLiveItems(url: string, warnings: string[], quality?:
     const info = await requestBuffer('https://api.live.bilibili.com/room/v1/Room/get_info?room_id=' + roomId, {
       timeoutMs: 15000,
       maxBytes: 1024 * 1024,
-      headers: { Referer: url }
+      headers: { Referer: url },
+      signal
     })
     const data = JSON.parse(info.body.toString('utf8')) as { data?: { title?: string } }
     if (data?.data?.title) title = data.data.title
-  } catch {
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError' || signal?.aborted) throw err
     /* ignore */
   }
+  ensureAlive(signal)
   const response = await requestBuffer(
     'https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=' + roomId +
       '&protocol=0,1&format=0,1,2&codec=0,1&qn=' + encodeURIComponent(quality || '10000') + '&platform=web&ptype=8',
-    { timeoutMs: 20000, maxBytes: 4 * 1024 * 1024, headers: { Referer: url } }
+    { timeoutMs: 20000, maxBytes: 4 * 1024 * 1024, headers: { Referer: url }, signal }
   )
   if (response.status !== 200) throw new Error('HTTP ' + response.status)
   const payload = JSON.parse(response.body.toString('utf8')) as {
@@ -1207,13 +1231,15 @@ async function buildDouyuLiveItems(url: string, warnings: string[], quality?: st
   ]
 }
 
-async function buildKuaishouLiveItems(url: string, warnings: string[]): Promise<ResourceItem[]> {
+async function buildKuaishouLiveItems(url: string, warnings: string[], signal?: AbortSignal): Promise<ResourceItem[]> {
+  ensureAlive(signal)
   const principal = /\/u\/([^/?#]+)/i.exec(url)?.[1]
   if (!principal) throw new Error('无法识别快手主播 ID')
   const response = await requestBuffer('https://live.kuaishou.com/live_api/liveroom/livedetail?principalId=' + principal, {
     timeoutMs: 20000,
     maxBytes: 2 * 1024 * 1024,
-    headers: { Referer: url }
+    headers: { Referer: url },
+    signal
   })
   const payload = JSON.parse(response.body.toString('utf8')) as {
     data?: {
@@ -1270,6 +1296,7 @@ async function buildKuaishouLiveItems(url: string, warnings: string[]): Promise<
  * 比深度嗅探抓到的 DASH 分离流（视频无音轨、清晰度低）更适合直接下载。
  */
 async function buildDouyinShareItems(url: string, warnings: string[], signal?: AbortSignal): Promise<ResourceItem[]> {
+  ensureAlive(signal)
   const response = await requestBuffer(url, {
     timeoutMs: 20000,
     maxBytes: 10 * 1024 * 1024,
@@ -1278,7 +1305,8 @@ async function buildDouyinShareItems(url: string, warnings: string[], signal?: A
         'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
       Referer: 'https://www.douyin.com/',
       'Accept-Language': 'zh-CN,zh;q=0.9'
-    }
+    },
+    signal
   })
   const html = response.body.toString('utf8')
   const match = /window\._ROUTER_DATA\s*=\s*(\{[\s\S]*?\})\s*<\/script>/.exec(html)
@@ -1399,11 +1427,13 @@ function pageTitleOf(html: string): string {
   return match ? match[1].replace(/&amp;/g, '&').trim() : ''
 }
 
-async function buildDouyinLiveItems(url: string, warnings: string[], quality?: string): Promise<ResourceItem[]> {
+async function buildDouyinLiveItems(url: string, warnings: string[], quality?: string, signal?: AbortSignal): Promise<ResourceItem[]> {
+  ensureAlive(signal)
   const response = await requestBuffer(url, {
     headers: headersFor(url),
     timeoutMs: 30000,
-    maxBytes: 12 * 1024 * 1024
+    maxBytes: 12 * 1024 * 1024,
+    signal
   })
   if (response.status !== 200) throw new Error('HTTP ' + response.status)
   const html = response.body

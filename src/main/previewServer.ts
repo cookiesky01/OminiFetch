@@ -5,6 +5,7 @@ import { app, net } from 'electron'
 import { PARTITION } from './util/constants'
 import { decodeText } from './util/net'
 import { nodeRequestBuffer, nodeStreamTo, shouldFallbackNetworkError } from './util/nodefetch'
+import { getSettings } from './settings'
 
 let server: http.Server | null = null
 let port = 0
@@ -220,6 +221,43 @@ export async function assertPublicTarget(target: string): Promise<void> {
   if (isPrivate) throw new Error('禁止访问本机/内网地址')
 }
 
+/**
+ * 预览代理的目标校验：默认只允许公网地址（防 SSRF）。
+ * 设置里显式开启「局域网预览」后放行本机/内网地址，但仍只允许 http(s) 协议。
+ */
+export async function assertPreviewTarget(target: string): Promise<void> {
+  if (!getSettings().allowPrivatePreview) return assertPublicTarget(target)
+  let parsed: URL
+  try {
+    parsed = new URL(target)
+  } catch {
+    throw new Error('无效链接')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('不支持的协议')
+  if (!parsed.hostname) throw new Error('无效主机名')
+}
+
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308])
+
+function resolveRedirectLocation(location: string | string[] | undefined, base: string): string | null {
+  const raw = Array.isArray(location) ? location[0] : location
+  if (!raw) return null
+  try {
+    return new URL(raw, base).href
+  } catch {
+    return null
+  }
+}
+
+/** Electron 的 IncomingMessage 类型未声明 resume，但运行时是 Node Readable 流 */
+function drainResponse(response: unknown): void {
+  try {
+    ;(response as NodeJS.ReadableStream).resume()
+  } catch {
+    /* ignore */
+  }
+}
+
 function headerOf(headers: Record<string, string | string[] | undefined>, name: string): string {
   for (const [key, value] of Object.entries(headers)) {
     if (key.toLowerCase() !== name || value == null) continue
@@ -248,7 +286,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
     // 所有转发路径统一做 SSRF 校验：只有解析到公网地址的目标才允许代理
     try {
-      await assertPublicTarget(target)
+      await assertPreviewTarget(target)
     } catch (err) {
       res.writeHead(403).end('blocked: ' + ((err as Error).message ?? 'blocked'))
       return
@@ -332,14 +370,84 @@ function rewritePlaylist(text: string, base: string, referer: string): string {
   return out.join('\n')
 }
 
-function streamFile(req: http.IncomingMessage, res: http.ServerResponse, target: string, referer: string): void {
-  const request = net.request({ url: target, method: 'GET', partition: PARTITION, useSessionCookies: true, redirect: 'follow' })
+function streamFile(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  target: string,
+  referer: string,
+  redirects = 5
+): void {
+  // 手动跟随重定向：每一跳都必须重新做 SSRF 校验，不能让 302 把代理带进内网
+  const request = net.request({ url: target, method: 'GET', partition: PARTITION, useSessionCookies: true, redirect: 'manual' })
   request.setHeader('User-Agent', UA)
   request.setHeader('Accept', '*/*')
   if (referer) request.setHeader('Referer', referer)
   if (req.headers.range) request.setHeader('Range', req.headers.range)
 
+  let handedOff = false
+  const onClose = () => {
+    try {
+      request.abort()
+    } catch {
+      /* ignore */
+    }
+  }
+  const blocked = (message: string) => {
+    if (!res.headersSent) res.writeHead(403, { 'Content-Type': 'text/plain' })
+    try {
+      res.end('blocked: ' + message)
+    } catch {
+      /* ignore */
+    }
+  }
+  // redirect:'manual' 下 Electron 不投递 3xx 响应，而是触发 redirect 事件后取消原请求（error: Redirect was cancelled）。
+  // 必须在这里接管：先校验重定向目标，再发起新一轮请求；原请求的取消错误由 handedOff 忽略。
+  request.on('redirect', (_statusCode, _method, redirectUrl) => {
+    if (handedOff) return
+    handedOff = true
+    req.off('close', onClose)
+    try {
+      request.abort()
+    } catch {
+      /* ignore */
+    }
+    if (redirects <= 0) {
+      blocked('重定向次数过多')
+      return
+    }
+    const next = resolveRedirectLocation(redirectUrl, target)
+    if (!next) {
+      blocked('重定向地址无效')
+      return
+    }
+    void assertPreviewTarget(next).then(
+      () => streamFile(req, res, next, referer, redirects - 1),
+      (err: Error) => blocked(err.message || 'blocked')
+    )
+  })
   request.on('response', (response) => {
+    if (handedOff) return
+    const status = response.statusCode ?? 0
+    if (REDIRECT_STATUS.has(status) && response.headers.location) {
+      // 兜底：若运行时把 3xx 作为普通响应投递，也按逐跳校验处理，绝不透传 Location
+      handedOff = true
+      req.off('close', onClose)
+      drainResponse(response)
+      if (redirects <= 0) {
+        blocked('重定向次数过多')
+        return
+      }
+      const next = resolveRedirectLocation(response.headers.location, target)
+      if (!next) {
+        blocked('重定向地址无效')
+        return
+      }
+      void assertPreviewTarget(next).then(
+        () => streamFile(req, res, next, referer, redirects - 1),
+        (err: Error) => blocked(err.message || 'blocked')
+      )
+      return
+    }
     const headers: Record<string, string> = {}
     const copy = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control', 'last-modified', 'etag']
     for (const [key, value] of Object.entries(response.headers)) {
@@ -358,6 +466,8 @@ function streamFile(req: http.IncomingMessage, res: http.ServerResponse, target:
     })
   })
   request.on('error', (err: Error) => {
+    // 手动重定向取消原请求会触发 "Redirect was cancelled"，已由 redirect 事件接管
+    if (handedOff) return
     if (res.headersSent) {
       try {
         res.end()
@@ -367,7 +477,7 @@ function streamFile(req: http.IncomingMessage, res: http.ServerResponse, target:
       return
     }
     if (shouldFallbackNetworkError(err)) {
-      nodeStreamTo(target, referer, req.headers.range, res).catch((fallbackErr: Error) => {
+      nodeStreamTo(target, referer, req.headers.range, res, assertPreviewTarget).catch((fallbackErr: Error) => {
         if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' })
         res.end('proxy error: ' + fallbackErr.message)
       })
@@ -377,13 +487,7 @@ function streamFile(req: http.IncomingMessage, res: http.ServerResponse, target:
     res.end('proxy error: ' + err.message)
   })
   request.end()
-  req.on('close', () => {
-    try {
-      request.abort()
-    } catch {
-      /* ignore */
-    }
-  })
+  req.on('close', onClose)
 }
 
 /**
@@ -395,9 +499,10 @@ function streamSegment(
   res: http.ServerResponse,
   target: string,
   referer: string,
-  contentType: string
+  contentType: string,
+  redirects = 5
 ): void {
-  const request = net.request({ url: target, method: 'GET', partition: PARTITION, useSessionCookies: true, redirect: 'follow' })
+  const request = net.request({ url: target, method: 'GET', partition: PARTITION, useSessionCookies: true, redirect: 'manual' })
   request.setHeader('User-Agent', UA)
   request.setHeader('Accept', '*/*')
   if (referer) request.setHeader('Referer', referer)
@@ -441,7 +546,7 @@ function streamSegment(
       return
     }
     if (shouldFallbackNetworkError(err)) {
-      nodeStreamTo(target, referer, req.headers.range, res).catch((fallbackErr: Error) => {
+      nodeStreamTo(target, referer, req.headers.range, res, assertPreviewTarget).catch((fallbackErr: Error) => {
         if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' })
         try {
           res.end('proxy error: ' + fallbackErr.message)
@@ -464,9 +569,72 @@ function streamSegment(
     timer = setTimeout(() => fail(new Error('预览请求超时')), 45000)
   }
 
+  const onClientClose = () => {
+    clearTimer()
+    if (!finished) {
+      finished = true
+      try {
+        request.abort()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  const blockRedirect = (message: string): void => {
+    if (!res.headersSent) {
+      try {
+        res.writeHead(403, { 'Content-Type': 'text/plain' })
+        res.end('blocked: ' + message)
+      } catch {
+        /* ignore */
+      }
+    } else {
+      try {
+        res.end()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  const handOffRedirect = (location: string | string[] | undefined): void => {
+    // 让旧请求的响应/错误/超时监听全部失效：跳数耗尽直接拒绝，否则交给新一轮带 SSRF 校验的请求接管
+    finished = true
+    clearTimer()
+    req.off('close', onClientClose)
+    if (redirects <= 0) {
+      blockRedirect('重定向次数过多')
+      return
+    }
+    const next = resolveRedirectLocation(location, target)
+    if (!next) {
+      blockRedirect('重定向地址无效')
+      return
+    }
+    void assertPreviewTarget(next).then(
+      () => streamSegment(req, res, next, referer, contentType, redirects - 1),
+      (err: Error) => blockRedirect(err.message || 'blocked')
+    )
+  }
+  request.on('redirect', (_statusCode, _method, redirectUrl) => {
+    if (finished) return
+    try {
+      request.abort()
+    } catch {
+      /* ignore */
+    }
+    handOffRedirect(redirectUrl)
+  })
   request.on('response', (response) => {
-    if (response.statusCode >= 400) {
-      fail(new Error('HTTP ' + response.statusCode))
+    if (finished) return
+    const status = response.statusCode ?? 0
+    if (REDIRECT_STATUS.has(status) && response.headers.location) {
+      drainResponse(response)
+      handOffRedirect(response.headers.location)
+      return
+    }
+    if (status >= 400) {
+      fail(new Error('HTTP ' + status))
       return
     }
     touch()
@@ -527,17 +695,7 @@ function streamSegment(
     response.on('error', () => finish())
   })
   request.on('error', (err: Error) => fail(err))
-  req.on('close', () => {
-    clearTimer()
-    if (!finished) {
-      finished = true
-      try {
-        request.abort()
-      } catch {
-        /* ignore */
-      }
-    }
-  })
+  req.on('close', onClientClose)
   touch()
   request.end()
 }
@@ -545,13 +703,19 @@ function streamSegment(
 function fetchRemote(url: string, referer: string, maxBytes: number): Promise<Buffer> {
   return fetchRemoteNet(url, referer, maxBytes).catch((err: Error) => {
     if (!shouldFallbackNetworkError(err)) throw err
-    return nodeRequestBuffer(url, { headers: referer ? { Referer: referer } : undefined, maxBytes, timeoutMs: 45000 }).then((r) => r.body)
+    // Node 回退同样逐跳校验重定向，避免绕过 SSRF 防护
+    return nodeRequestBuffer(url, {
+      headers: referer ? { Referer: referer } : undefined,
+      maxBytes,
+      timeoutMs: 45000,
+      validateRedirect: assertPreviewTarget
+    }).then((r) => r.body)
   })
 }
 
-function fetchRemoteNet(url: string, referer: string, maxBytes: number): Promise<Buffer> {
+function fetchRemoteNet(url: string, referer: string, maxBytes: number, redirects = 5): Promise<Buffer> {
   let timer: NodeJS.Timeout | null = null
-  const request = net.request({ url, method: 'GET', partition: PARTITION, useSessionCookies: true, redirect: 'follow' })
+  const request = net.request({ url, method: 'GET', partition: PARTITION, useSessionCookies: true, redirect: 'manual' })
   request.setHeader('User-Agent', UA)
   request.setHeader('Accept', '*/*')
   if (referer) request.setHeader('Referer', referer)
@@ -570,9 +734,41 @@ function fetchRemoteNet(url: string, referer: string, maxBytes: number): Promise
       reject(err)
     }
     timer = setTimeout(() => fail(new Error('预览请求超时')), 45000)
+    const handOff = (location: string | string[] | undefined): void => {
+      if (settled) return
+      // 旧请求已交棒，禁止它的 error（含 Redirect was cancelled）/end 再 settle 当前 Promise
+      settled = true
+      try {
+        request.abort()
+      } catch {
+        /* ignore */
+      }
+      if (redirects <= 0) {
+        reject(new Error('重定向次数过多'))
+        return
+      }
+      const next = resolveRedirectLocation(location, url)
+      if (!next) {
+        reject(new Error('重定向地址无效'))
+        return
+      }
+      void assertPreviewTarget(next).then(
+        () => fetchRemoteNet(next, referer, maxBytes, redirects - 1).then(resolve, reject),
+        (err: Error) => reject(new Error('blocked: ' + (err.message || 'blocked')))
+      )
+    }
+    // redirect:'manual' 时 Electron 触发 redirect 事件并取消原请求，不会走 response
+    request.on('redirect', (_statusCode, _method, redirectUrl) => handOff(redirectUrl))
     request.on('response', (response) => {
-      if (response.statusCode >= 400) {
-        fail(new Error('HTTP ' + response.statusCode))
+      if (settled) return
+      const status = response.statusCode ?? 0
+      if (REDIRECT_STATUS.has(status) && response.headers.location) {
+        drainResponse(response)
+        handOff(response.headers.location)
+        return
+      }
+      if (status >= 400) {
+        fail(new Error('HTTP ' + status))
         return
       }
       response.on('data', (chunk: Buffer) => {

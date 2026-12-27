@@ -60,6 +60,13 @@ const queue = new DownloadQueue(
     } catch {
       /* ignore */
     }
+  },
+  (payload) => {
+    try {
+      mainWindow?.webContents.send('task:login-required', payload)
+    } catch {
+      /* ignore */
+    }
   }
 )
 

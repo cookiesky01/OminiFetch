@@ -298,7 +298,8 @@ export async function downloadTorrentFile(options: {
       })
       // 用 WebTorrent 的流写文件：种子里带 : ? * 等字符时，磁盘文件名会被 store 改写
       fs.mkdirSync(path.dirname(options.savePath), { recursive: true })
-      await pipeline(target.createReadStream(), fs.createWriteStream(options.savePath))
+      // 大文件从 BT 缓存复制到目标路径时同样要响应取消/暂停，不能一直写到结束
+      await pipeline(target.createReadStream(), fs.createWriteStream(options.savePath), { signal: options.signal })
       const size = fs.statSync(options.savePath).size
       options.progress(size, size, '完成')
       return { file: options.savePath, totalBytes: size }

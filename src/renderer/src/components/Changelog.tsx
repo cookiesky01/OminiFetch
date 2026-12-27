@@ -18,7 +18,7 @@ interface Release {
  * 解析 docs/CHANGELOG.md：
  * - 以 `# ` 切分版本，标题形如 `v1.5.1 (2026-12-11)`
  * - 每个版本只展示 `## 下载` 之前的内容
- * - `### 小标题` 作为分组，组内是 `- 列表项` 与普通段落
+ * - `### 小标题` 或 `## 分类标题` 作为分组（`## 更新内容` 为容器标题，忽略），组内是 `- 列表项` 与普通段落
  * - 行内支持 `**粗体**`、`` `代码` ``、`[文字](链接)`
  */
 function parseChangelog(md: string): Release[] {
@@ -36,12 +36,15 @@ function parseChangelog(md: string): Release[] {
       let current: Section | null = null
       for (const line of visible.split('\n')) {
         const text = line.trim()
-        if (!text || /^##\s+/.test(text) || /^[-=]{3,}$/.test(text)) continue
-        if (/^###\s+/.test(text)) {
-          current = { title: text.replace(/^###\s+/, ''), blocks: [] }
+        if (!text || /^[-=]{3,}$/.test(text)) continue
+        const h3 = /^###\s+/.exec(text)
+        const h2 = /^##\s+/.exec(text)
+        if (h3 || (h2 && !/^##\s+更新内容\s*$/.test(text))) {
+          current = { title: text.replace(/^#{2,3}\s+/, ''), blocks: [] }
           sections.push(current)
           continue
         }
+        if (h2) continue
         if (!current) {
           current = { title: '', blocks: [] }
           sections.push(current)

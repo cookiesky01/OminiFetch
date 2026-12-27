@@ -2,7 +2,7 @@
 
 **OmniFetch（多元下载器）** 是一款面向 Windows 10/11 x64 的桌面工具：粘贴网页或分享链接，列出页面中可下载的视频、音频、图片、文档、代码、压缩包、字幕与网盘资源，并支持多连接下载、HLS/DASH 合并、在线预览、直播录制和格式转换。
 
-当前正式版：**1.7.1** · 技术栈：Electron + React + TypeScript · 协议：GPL-3.0-only
+当前版本：**1.7.2**（本地构建，正式发布以 GitHub Releases 为准）· 技术栈：Electron + React + TypeScript · 协议：GPL-3.0-only
 
 [GitHub 仓库](https://github.com/cookiesky01/OminiFetch) · [下载 Release](https://github.com/cookiesky01/OminiFetch/releases) · [问题反馈](https://github.com/cookiesky01/OminiFetch/issues) · [更新日志](CHANGELOG.md)
 
@@ -33,11 +33,11 @@
 </div>
 <div class="omni-card" markdown>
 **下载与预览**
-多连接分段并发、断点续传、全局限速、任务队列与历史；支持图片 / 视频 / 音频 / 文本 / PDF / HLS 在线预览与代码高亮。
+多连接分段并发、断点续传、全局限速、任务队列与历史；支持图片 / 视频 / 音频 / 文本 / PDF / HLS 在线预览与代码高亮，可选开启局域网预览。
 </div>
 <div class="omni-card" markdown>
 **网页与格式处理**
-任意网页可保存为单文件离线 HTML；内置格式转换与去水印（需 ffmpeg）；可导出 / 导入个人配置备份。
+任意网页可保存为单文件离线 HTML；内置全格式互转与「分离音频」（视频可转 WAV/MP3、音轨优先无损提取），并支持去水印与配置备份。
 </div>
 <div class="omni-card" markdown>
 **本地优先**

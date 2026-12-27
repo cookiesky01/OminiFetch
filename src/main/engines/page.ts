@@ -2,10 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { decodeText, defaultHeaders, header, requestBuffer } from '../util/net'
 import { EngineInput, EngineOutput, throwIfAborted } from './types'
+import { attrOf, inlineImgSrc } from '../util/htmlAttrs'
 
 const MAX_ASSET = 4 * 1024 * 1024
 const MAX_ASSETS = 150
 const MAX_IMAGE = 3 * 1024 * 1024
+/** 离线 HTML 内联资源总预算：防止一页塞进几百 MB 资源把内存/磁盘拖垮 */
+const MAX_TOTAL_ASSET = 64 * 1024 * 1024
 /** 内联资源并发上限：一次发几百个请求会拖慢页面保存，也容易被目标站限流 */
 const ASSET_CONCURRENCY = 8
 
@@ -59,11 +62,6 @@ async function replaceAsync(
   return input.replace(re, () => results[index++])
 }
 
-function attr(tag: string, name: string): string {
-  const m = new RegExp(name + '\\s*=\\s*["\']([^"\']+)["\']', 'i').exec(tag)
-  return m ? m[1] : ''
-}
-
 /** 网页离线保存：把 CSS / JS / 图片内联进单个 HTML 文件 */
 export async function downloadPage(input: EngineInput): Promise<EngineOutput> {
   const headers = defaultHeaders({ ...(input.headers ?? {}) })
@@ -78,8 +76,9 @@ export async function downloadPage(input: EngineInput): Promise<EngineOutput> {
   const full = () => assets >= MAX_ASSETS
 
   const fetchText = async (url: string): Promise<string | null> => {
+    if (used >= MAX_TOTAL_ASSET) return null
     try {
-      const res = await requestBuffer(url, { headers, timeoutMs: 15000, maxBytes: MAX_ASSET, signal })
+      const res = await requestBuffer(url, { headers, timeoutMs: 15000, maxBytes: Math.min(MAX_ASSET, MAX_TOTAL_ASSET - used), signal })
       if (res.status >= 400) return null
       used += res.body.length
       return decodeText(res.body, header(res.headers, 'content-type'))
@@ -89,8 +88,9 @@ export async function downloadPage(input: EngineInput): Promise<EngineOutput> {
   }
 
   const fetchImage = async (url: string): Promise<string | null> => {
+    if (used >= MAX_TOTAL_ASSET) return null
     try {
-      const res = await requestBuffer(url, { headers, timeoutMs: 15000, maxBytes: MAX_IMAGE, signal })
+      const res = await requestBuffer(url, { headers, timeoutMs: 15000, maxBytes: Math.min(MAX_IMAGE, MAX_TOTAL_ASSET - used), signal })
       if (res.status >= 400 || res.body.length > MAX_IMAGE) return null
       used += res.body.length
       const type = header(res.headers, 'content-type').split(';')[0] || MIME[path.extname(new URL(url).pathname).slice(1).toLowerCase()] || 'application/octet-stream'
@@ -105,7 +105,7 @@ export async function downloadPage(input: EngineInput): Promise<EngineOutput> {
 
   html = await replaceAsync(html, /<link\b[^>]*>/gi, async (tag) => {
     if (!/stylesheet/i.test(tag) || full()) return tag
-    const href = attr(tag, 'href')
+    const href = attrOf(tag, 'href')
     if (!href) return tag
     const url = absolute(href, input.url)
     if (!url) return tag
@@ -117,7 +117,7 @@ export async function downloadPage(input: EngineInput): Promise<EngineOutput> {
 
   html = await replaceAsync(html, /<script\b[^>]*\bsrc=["'][^"']+["'][^>]*>\s*<\/script>/gi, async (tag) => {
     if (full()) return tag
-    const src = attr(tag, 'src')
+    const src = attrOf(tag, 'src')
     if (!src) return tag
     const url = absolute(src, input.url)
     if (!url) return tag
@@ -130,14 +130,14 @@ export async function downloadPage(input: EngineInput): Promise<EngineOutput> {
 
   html = await replaceAsync(html, /<img\b[^>]*>/gi, async (tag) => {
     if (full()) return tag
-    const src = attr(tag, 'src')
+    const src = attrOf(tag, 'src')
     if (!src || src.startsWith('data:')) return tag
     const url = absolute(src, input.url)
     if (!url) return tag
     const data = await fetchImage(url)
     if (!data) return tag
     assets++
-    return tag.replace(attr(tag, 'src'), data).replace(/srcset=["'][^"']*["']/i, '')
+    return inlineImgSrc(tag, data)
   })
 
   throwIfAborted(signal)

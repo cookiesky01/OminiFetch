@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 
 const SITES: Array<{ name: string; url: string; tag: string }> = [
@@ -33,6 +33,19 @@ function normalize(input: string): string {
 export function LoginSiteModal({ initialUrl, onClose, onOpen }: Props) {
   const [custom, setCustom] = useState(initialUrl ?? 'https://www.bilibili.com')
   const normalized = useMemo(() => normalize(custom), [custom])
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>

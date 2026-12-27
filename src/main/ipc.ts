@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AnalyzeHistoryEntry, AnalyzeOptions, EngineStatus, LiveRoom, PreviewInfo, ResourceItem, Settings, SettingsScope, UpdateInfo } from '../shared/types'
-import { assertPublicTarget, fetchTextPreview, previewEndpoint, previewUrl } from './previewServer'
+import { assertPreviewTarget, fetchTextPreview, previewEndpoint, previewUrl } from './previewServer'
 import { checkForUpdate, FALLBACK_DOWNLOAD_URL, getTrustedUpdateInfo, isTrustedUpdateUrl, knownLocalInstallerPath } from './updater'
 import { downloadBaiduFile, resolveBaiduShare } from './baidu'
 import { analyzeUrls } from './analyze'
@@ -16,7 +16,8 @@ import { listLoginSites, resetLoginSitesCache } from './loginSites'
 import { ffmpegBin, ffmpegVersion, runProcess } from './ffmpeg'
 import { ytdlpBin } from './engines/ytdlp'
 import { defaultDownloadDir } from './paths'
-import { convertFile } from './convert'
+import { convertFile, extractAudioFile } from './convert'
+import { isAudioFormat, type ConvertMode } from '../shared/convertFormats'
 import { listPlugins, installPlugin, openPluginFolder, togglePlugin, uninstallPlugin, restoreOfficialSkills, revealPlugin, pluginStates, applyPluginStates } from './plugins'
 import { listMediaSessions } from './nowplaying'
 import { addLiveRoom, checkLiveRoomNow, listLiveRooms, removeLiveRoom, replaceLiveRooms, setLiveCheckIntervalSec, setLiveRoomFormat, setLiveRoomQuality, toggleLiveRoomAuto } from './liveMonitor'
@@ -70,6 +71,7 @@ const SETTINGS_KEYS: ReadonlySet<string> = new Set([
   'openFolderAfter',
   'closeToTray',
   'proxy',
+  'allowPrivatePreview',
   'kindPriority',
   'clipboardWatch',
   'clipboardNotifyStyle',
@@ -471,17 +473,20 @@ export function registerIpc(queue: DownloadQueue, getWindow: () => BrowserWindow
         rememberInstaller(dest)
         return { ok: true as const, path: dest, size: fs.statSync(dest).size }
       }
-      if (mirrors.length) {
-        let lastError: Error | null = null
-        for (const mirror of mirrors) {
-          try {
-            return await save(mirror, 'https://github.com/')
-          } catch (err) {
-            lastError = err as Error
-          }
+      // 镜像全部失败后还要回退尝试主源（清单里的 mirrors 不一定包含 source）；
+      // 百度网盘主源需要走下面的 resolveBaiduShare 流程，不在这里直接下载
+      const candidates = mirrors.filter((url) => url !== source && !/pan\.baidu\.com/i.test(url))
+      if (!/pan\.baidu\.com/i.test(source)) candidates.push(source)
+      let lastError: Error | null = null
+      for (const candidate of candidates) {
+        if (!isTrustedUpdateUrl(candidate)) continue
+        try {
+          return await save(candidate, 'https://github.com/')
+        } catch (err) {
+          lastError = err as Error
         }
-        if (!/pan\.baidu\.com/i.test(source)) throw lastError ?? new Error('镜像下载失败')
       }
+      if (lastError && !/pan\.baidu\.com/i.test(source)) throw lastError
       if (/pan\.baidu\.com/i.test(source)) {
         let cookies = ''
         try {
@@ -534,14 +539,18 @@ export function registerIpc(queue: DownloadQueue, getWindow: () => BrowserWindow
 
   ipcMain.handle(
     'convert:run',
-    async (_e, payload: { files: string[]; format: string; outDir: string; sameAsInput?: boolean }) => {
+    async (_e, payload: { files: string[]; format: string; outDir: string; sameAsInput?: boolean; mode?: ConvertMode }) => {
       const outputs: string[] = []
       const errors: string[] = []
       const fallback = payload.outDir || getSettings().downloadDir
+      const mode = payload.mode === 'extract' ? 'extract' : 'convert'
+      if (mode === 'extract' && !isAudioFormat(payload.format)) {
+        return { outputs, errors: ['分离音频只能选择音频格式'] }
+      }
       for (const file of payload.files.slice(0, 50)) {
         try {
           const dir = payload.sameAsInput ? path.dirname(file) : fallback
-          outputs.push(await convertFile(file, payload.format, dir))
+          outputs.push(mode === 'extract' ? await extractAudioFile(file, payload.format, dir) : await convertFile(file, payload.format, dir))
         } catch (err) {
           errors.push(path.basename(file) + '：' + (err as Error).message)
         }
@@ -1010,7 +1019,7 @@ export function registerIpc(queue: DownloadQueue, getWindow: () => BrowserWindow
         try {
           // 文本预览直接在主进程拉取，必须和本地预览代理一样做 SSRF 校验，
           // 否则页面里指向 127.0.0.1 / 内网的链接会带着登录 Cookie 被读取并回显
-          await assertPublicTarget(item.url)
+          await assertPreviewTarget(item.url)
           const text = await fetchTextPreview(item.url, referer, 2 * 1024 * 1024)
           return { type: 'text', text: text.slice(0, 400000), ext: item.ext, title, note: '文本预览', externalUrl }
         } catch (err) {

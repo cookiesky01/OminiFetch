@@ -310,7 +310,7 @@ export function LiveView({ onToast }: Props) {
                   title="移除监控"
                   aria-label="移除监控"
                   onClick={() => {
-                    if (taskFor(room) && !window.confirm('该直播间正在录制，移除监控不会停止当前录制，确定移除吗？')) return
+                    if (taskFor(room) && !window.confirm('该直播间正在录制，移除监控会同时停止当前录制并保存，确定移除吗？')) return
                     void api.removeLiveRoom(room.id).then(setRooms)
                   }}
                 >
@@ -429,11 +429,11 @@ export function LiveView({ onToast }: Props) {
                       <button className="btn btn-sm" disabled>
                         正在保存…
                       </button>
-                    ) : (
+                    ) : task.status !== 'queued' ? (
                       <button className="btn btn-sm" onClick={() => void api.download.stop(task.id)}>
                         停止并保存
                       </button>
-                    )}
+                    ) : null}
                   </>
                 )
               })() : null}

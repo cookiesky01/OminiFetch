@@ -9,6 +9,7 @@ import type {
   PreviewInfo,
   ResourceItem,
   Settings,
+  TaskLoginRequired,
   UpdateInfo
 } from '../../shared/types'
 import { api } from './api'
@@ -164,6 +165,50 @@ export default function App() {
     setToasts((prev) => [...prev.slice(-2), { id, text, kind }])
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3600)
   }, [])
+  /** 已弹过登录提示的任务（避免同一任务反复弹窗）与登录后需要自动重试的任务 */
+  const loginPromptedTasks = useRef<Set<string>>(new Set())
+  const loginRetryTasks = useRef<Set<string>>(new Set())
+  const retryLoginTasks = useCallback(() => {
+    const ids = [...loginRetryTasks.current]
+    loginRetryTasks.current.clear()
+    for (const id of ids) void api.download.resume(id).catch(() => undefined)
+  }, [])
+  const resumeTask = useCallback((id: string) => {
+    loginPromptedTasks.current.delete(id)
+    loginRetryTasks.current.delete(id)
+    void api.download.resume(id)
+  }, [])
+
+  // 下载失败且明确需要登录时，直接弹出对应登录窗口（不必去设置里找），登录完成后自动重试。
+  // 批量失败（多个任务同站点/网盘）只弹一次登录窗与提示，其余任务加入重试队列等登录完成一起重试。
+  const lastLoginPromptAt = useRef<Map<string, number>>(new Map())
+  useEffect(() => {
+    return api.onTaskLoginRequired((payload: TaskLoginRequired) => {
+      if (forceUpdateRef.current || loginPromptedTasks.current.has(payload.taskId)) return
+      loginPromptedTasks.current.add(payload.taskId)
+      loginRetryTasks.current.add(payload.taskId)
+      const key = payload.provider ?? payload.loginUrl ?? payload.label
+      const now = Date.now()
+      const last = lastLoginPromptAt.current.get(key) ?? 0
+      if (now - last < 60_000) return
+      lastLoginPromptAt.current.set(key, now)
+      if (payload.provider === 'pan123') {
+        setNetdiskLoginOpen(true)
+        toast('「' + payload.title + '」需要登录 123云盘，扫码确认后将自动重试', 'info')
+        return
+      }
+      const url = payload.loginUrl
+      if (url && /^https:\/\//i.test(url)) {
+        toast('「' + payload.title + '」需要登录 ' + payload.label + '，已打开登录窗口，完成后自动重试', 'info')
+        void api.sniffLogin(url).then((ok) => {
+          if (ok) retryLoginTasks()
+        }).catch(() => undefined)
+      } else {
+        setLoginPrompt({ initialUrl: undefined })
+        toast('「' + payload.title + '」需要登录 ' + payload.label + '，请选择站点登录', 'info')
+      }
+    })
+  }, [retryLoginTasks, toast])
 
   /** 打开本地文件/目录：主进程只允许下载目录与用户数据目录，失败时给出提示而不是静默 */
   const openLocalPath = useCallback(
@@ -364,7 +409,8 @@ export default function App() {
         void api.coreCheck(current.coreChannel).then((info) => {
           if (info.hasUpdate && current.coreAutoDownload) {
             void api.coreDownload(info).then((res) => {
-              if (res.ok) toast('内核 ' + res.version + ' 已下载并生效', 'ok')
+              // 后台自动下载：已安装/失败都静默，只有真正装上新版本才提示，避免与手动下载重复弹窗
+              if (res.ok && !res.alreadyUpToDate) toast('内核 ' + res.version + ' 已下载并生效', 'ok')
             }).catch(() => undefined)
           }
         }).catch(() => undefined)
@@ -794,7 +840,7 @@ export default function App() {
                 onNowPlaying={() => setNowPlayingOpen(true)}
                 downloaded={downloadedKeys}
                 onOpenFolder={() => void openLocalPath(settings?.downloadDir ?? '')}
-                onOpenTasks={() => setView('tasks')}
+                onOpenHistory={() => setView('history')}
                 onOpenSettings={() => setView('settings')}
                 onPickDir={async () => {
                   const dir = await api.pickDir()
@@ -813,7 +859,7 @@ export default function App() {
             {view === 'tasks' ? (
               <TasksView
                 onPause={(id) => void api.download.pause(id)}
-                onResume={(id) => void api.download.resume(id)}
+                onResume={resumeTask}
                 onCancel={(id) => void api.download.cancel(id)}
                 onStop={(id) => void api.download.stop(id)}
                 onRemove={(id) => void api.download.remove(id)}
@@ -845,7 +891,7 @@ export default function App() {
                     toast('所选任务无需继续', 'err')
                     return
                   }
-                  target.forEach((id) => void api.download.resume(id))
+                  target.forEach((id) => resumeTask(id))
                 }}
                 onCancelMany={(ids) => {
                   const target = ids.filter((id) => {
@@ -930,7 +976,10 @@ export default function App() {
           onOpen={async (url) => {
             setLoginPrompt(null)
             const ok = await api.sniffLogin(url)
-            if (ok) toast('登录窗口已打开：登录后关闭窗口即可复用登录态', 'ok')
+            if (ok) {
+              toast('登录窗口已打开：登录后关闭窗口即可复用登录态', 'ok')
+              retryLoginTasks()
+            }
           }}
         />
       ) : null}
@@ -942,6 +991,7 @@ export default function App() {
           onLoggedIn={() => {
             const last = lastAnalyzeRun.current
             if (last) void runAnalyze(last.urls, last.options)
+            retryLoginTasks()
           }}
         />
       ) : null}

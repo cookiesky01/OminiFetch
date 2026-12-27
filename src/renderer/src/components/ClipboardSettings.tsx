@@ -24,6 +24,10 @@ const CLIP_TYPES: Array<{ id: string; label: string }> = [
 export function ClipboardSettings({ settings, onSave, onReset, onToast }: Props) {
   const [entry, setEntry] = useState('')
   const [patterns, setPatterns] = useState(settings.clipboardPatterns.join('\n'))
+  // 恢复默认 / 导入备份后外部 settings 会变：同步文本域，避免旧规则被再次保存回去
+  useEffect(() => {
+    setPatterns(settings.clipboardPatterns.join('\n'))
+  }, [settings.clipboardPatterns])
   const [shortcut, setShortcut] = useState(settings.searchShortcut || 'Ctrl+K')
   useEffect(() => setShortcut(settings.searchShortcut || 'Ctrl+K'), [settings.searchShortcut])
   const [parseShortcut, setParseShortcut] = useState(settings.parseShortcut || '')

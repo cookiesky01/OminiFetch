@@ -16,9 +16,11 @@ import type {
   ResourceItem,
   Settings,
   SettingsScope,
+  TaskLoginRequired,
   UpdateInfo
 } from '../shared/types'
 import type { NetdiskLoginPoll, NetdiskLoginQr, NetdiskLoginState } from '../shared/netdisk'
+import type { ConvertMode } from '../shared/convertFormats'
 
 export interface OmniApi {
   appInfo: () => Promise<AppInfo>
@@ -56,7 +58,7 @@ export interface OmniApi {
   onUpdateProgress: (cb: (p: { received: number; total: number; percent: number }) => void) => () => void
   coreStatus: () => Promise<{ current: string; bundled: string; dir: string; activeOverride: boolean; pending?: string }>
   coreCheck: (channel?: 'stable' | 'nightly', force?: boolean) => Promise<CoreUpdateInfo>
-  coreDownload: (info: CoreUpdateInfo) => Promise<{ ok: boolean; version?: string; error?: string }>
+  coreDownload: (info: CoreUpdateInfo) => Promise<{ ok: boolean; version?: string; error?: string; alreadyUpToDate?: boolean }>
   coreReset: () => Promise<{ ok: boolean }>
   denoStatus: () => Promise<{ installed: boolean; version?: string; path?: string }>
   installDeno: () => Promise<{ ok: boolean; version?: string; error?: string }>
@@ -64,7 +66,7 @@ export interface OmniApi {
   onCoreProgress: (cb: (p: { received: number; total: number; percent: number }) => void) => () => void
   nowPlaying: () => Promise<MediaSessionInfo[]>
   pickConvertFiles: () => Promise<string[]>
-  convertFiles: (files: string[], format: string, outDir: string, sameAsInput?: boolean) => Promise<{ outputs: string[]; errors: string[] }>
+  convertFiles: (files: string[], format: string, outDir: string, sameAsInput?: boolean, mode?: ConvertMode) => Promise<{ outputs: string[]; errors: string[] }>
   pluginsList: () => Promise<PluginInfo[]>
   installPlugin: () => Promise<{ ok: boolean; error?: string; plugin?: PluginInfo }>
   openPluginDir: () => Promise<string>
@@ -100,6 +102,7 @@ export interface OmniApi {
   taskStats: () => Promise<{ total: number; active: number; queued: number; completed: number; failed: number }>
   onTaskUpdate: (cb: (task: DownloadTask) => void) => () => void
   onTaskRemove: (cb: (id: string) => void) => () => void
+  onTaskLoginRequired: (cb: (payload: TaskLoginRequired) => void) => () => void
   download: {
     add: (items: ResourceItem[], dir?: string) => Promise<DownloadTask[]>
     pause: (id: string) => Promise<DownloadTask | undefined>
@@ -166,7 +169,7 @@ const api: OmniApi = {
   },
   nowPlaying: () => ipcRenderer.invoke('nowplaying:list'),
   pickConvertFiles: () => ipcRenderer.invoke('convert:pick'),
-  convertFiles: (files, format, outDir, sameAsInput) => ipcRenderer.invoke('convert:run', { files, format, outDir, sameAsInput }),
+  convertFiles: (files, format, outDir, sameAsInput, mode) => ipcRenderer.invoke('convert:run', { files, format, outDir, sameAsInput, mode }),
   pluginsList: () => ipcRenderer.invoke('plugins:list'),
   installPlugin: () => ipcRenderer.invoke('plugins:install'),
   openPluginDir: () => ipcRenderer.invoke('plugins:open-dir'),
@@ -245,6 +248,11 @@ const api: OmniApi = {
     const handler = (_e: Electron.IpcRendererEvent, id: string) => cb(id)
     ipcRenderer.on('task:remove', handler)
     return () => ipcRenderer.removeListener('task:remove', handler)
+  },
+  onTaskLoginRequired: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, payload: TaskLoginRequired) => cb(payload)
+    ipcRenderer.on('task:login-required', handler)
+    return () => ipcRenderer.removeListener('task:login-required', handler)
   },
   download: {
     add: (items, dir) => ipcRenderer.invoke('download:add', items, dir),

@@ -65,6 +65,18 @@ async function runExpand(zip: string, dest: string): Promise<void> {
   })
 }
 
+/** Deno 安装包只允许从 GitHub 官方发布域下载（防清单/响应被篡改后指向任意地址） */
+function isTrustedDenoUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== 'https:') return false
+    const host = url.hostname.toLowerCase()
+    return host === 'github.com' || host === 'objects.githubusercontent.com' || host === 'release-assets.githubusercontent.com'
+  } catch {
+    return false
+  }
+}
+
 /**
  * 下载并安装 Deno（YouTube 的 JS 验证需要运行时）。
  * 优先使用 GitHub 发布清单里的 sha256；校验不通过绝不安装。
@@ -76,7 +88,9 @@ export function ensureDenoRuntime(onProgress?: (percent: number) => void): Promi
   installing = (async () => {
     fs.mkdirSync(runtimeDir(), { recursive: true })
     const response = await fetch(RELEASE_API, {
-      headers: { 'User-Agent': 'OmniFetch', Accept: 'application/vnd.github+json' }
+      headers: { 'User-Agent': 'OmniFetch', Accept: 'application/vnd.github+json' },
+      // 无超时的 fetch 在 GitHub 不可达时会一直挂着，下载按钮永久转圈
+      signal: AbortSignal.timeout(30000)
     })
     if (!response.ok) throw new Error('获取 Deno 版本失败（HTTP ' + response.status + '）')
     const release = (await response.json()) as {
@@ -86,11 +100,15 @@ export function ensureDenoRuntime(onProgress?: (percent: number) => void): Promi
     const version = String(release.tag_name ?? '').replace(/^v/i, '')
     const asset = (release.assets ?? []).find((item) => item.name === 'deno-x86_64-pc-windows-msvc.zip')
     if (!asset?.browser_download_url) throw new Error('Deno 发布里没有 Windows x64 安装包')
+    if (!isTrustedDenoUrl(asset.browser_download_url)) throw new Error('Deno 下载地址不在 GitHub 官方域，已拒绝')
     const expected = String(asset.digest ?? '').replace(/^sha256:/i, '').toLowerCase()
     if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error('Deno 安装包缺少 sha256 校验值，已拒绝下载')
 
     const zip = path.join(runtimeDir(), 'deno-download.zip')
-    const binResponse = await fetch(asset.browser_download_url, { headers: { 'User-Agent': 'OmniFetch' } })
+    const binResponse = await fetch(asset.browser_download_url, {
+      headers: { 'User-Agent': 'OmniFetch' },
+      signal: AbortSignal.timeout(300000)
+    })
     if (!binResponse.ok || !binResponse.body) throw new Error('下载 Deno 失败（HTTP ' + binResponse.status + '）')
     const total = Number(binResponse.headers.get('content-length') ?? asset.size ?? 0)
     let received = 0
