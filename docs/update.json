@@ -5,10 +5,12 @@
   "url": "",
   "extractCode": "",
   "installer": "OmniFetch-1.7.2-Setup.exe",
-  "sha256": "",
+  "sha256": "4ca5fbcde7b7220a3648df98cbf3d45bc636ebed2eab2a9d801ca43e8a15ea44",
   "force": false,
-  "mirror": "",
+  "mirror": "https://ghproxy.net/https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.2/OmniFetch-1.7.2-Setup.exe",
   "mirrors": [
+    "https://gh-proxy.com/https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.2/OmniFetch-1.7.2-Setup.exe",
+    "https://ghfast.top/https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.2/OmniFetch-1.7.2-Setup.exe",
     "https://github.com/cookiesky01/OminiFetch/releases/download/v1.7.2/OmniFetch-1.7.2-Setup.exe"
   ],
   "author": "cookiesky",
